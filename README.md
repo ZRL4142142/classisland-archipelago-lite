@@ -9,6 +9,20 @@
 
 **Archipelago Lite** 是 [Archipelago 群岛集控](https://github.com/ZRL4142142/classisland-archipelago) 的轻量版：专为**单校、年级组、实验室、网络隔离环境**准备的"盒子"——装上就能用，不用装 MySQL、不用开两个端口、不用配反向代理。
 
+## 雨云云应用一键部署
+
+[![通过雨云一键部署](https://rainyun-apps.cn-nb1.rains3.com/materials/deploy-on-rainyun-cn.svg)](https://app.rainyun.com/apps/rca/store/YOUR_APP_ID?ref=YOUR_UID)
+
+> 应用上架雨云云应用商店后，请把上面链接中的 `YOUR_APP_ID` 替换为商店详情页的应用 ID，`YOUR_UID` 替换为你的雨云 UID 或优惠码。
+
+也可以在 [雨云云应用](https://app.rainyun.com/apps/rca/project) 项目里手动部署：
+
+- 镜像：`ghcr.io/zrl4142142/classisland-archipelago-lite:latest`
+- 服务端口：`21196`（TCP，外部访问；Web 与 gRPC 共用这一个端口）
+- 持久化卷：挂载到 `/app/data`（SQLite 数据库就在其中）
+- 环境变量：`NODE_ENV=production`、`JWT_SECRET`（≥16 位且非默认值）、`ADMIN_PASSWORD`（非 `admin12345`）
+- 首次启动约 10 秒后可用，用安装时填写的管理员账号登录
+
 ## 3 分钟上手
 
 ### Docker（一条命令）
