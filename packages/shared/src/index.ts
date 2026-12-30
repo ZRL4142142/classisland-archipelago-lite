@@ -676,6 +676,36 @@ export type ServerEvent =
  * 6. MCP（面向 AI 的 MCP 服务器）
  * ------------------------------------------------------------------ */
 
+/* ---- Excel 表格导入（档案对象） ---- */
+
+export interface ExcelImportRowError {
+  /** 工作表名：科目 / 时间表 / 课表 */
+  sheet: string;
+  /** Excel 行号（含表头行，表头为第 1 行） */
+  row: number;
+  message: string;
+}
+
+export interface ExcelImportKindResult {
+  created: number;
+  updated: number;
+  skipped: number;
+}
+
+export interface ExcelImportResultDto {
+  /** 是否为预览（dryRun）：只校验与统计，不写入数据库 */
+  dryRun: boolean;
+  scopeType: ScopeType;
+  scopeId: string | null;
+  /** 工作簿中实际出现并处理的工作表 */
+  sheets: { subjects: boolean; timelayouts: boolean; classplans: boolean };
+  subjects: ExcelImportKindResult;
+  timelayouts: ExcelImportKindResult;
+  classplans: ExcelImportKindResult;
+  errors: ExcelImportRowError[];
+  warnings: ExcelImportRowError[];
+}
+
 /** MCP 端点路径（挂在 HTTP 服务上，Streamable HTTP 传输） */
 export const MCP_ENDPOINT_PATH = '/api/v1/mcp';
 

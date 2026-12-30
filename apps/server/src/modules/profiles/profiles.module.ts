@@ -9,6 +9,7 @@ import {
   TimeLayoutItemEntity,
 } from '../../database/entities';
 import { ProfilesService } from './profiles.service';
+import { ProfilesExcelService } from './profiles-excel.service';
 import { ProfilesController } from './profiles.controller';
 
 @Module({
@@ -23,7 +24,7 @@ import { ProfilesController } from './profiles.controller';
     ]),
   ],
   controllers: [ProfilesController],
-  providers: [ProfilesService],
+  providers: [ProfilesService, ProfilesExcelService],
   exports: [ProfilesService],
 })
 export class ProfilesModule {}

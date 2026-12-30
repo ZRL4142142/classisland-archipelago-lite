@@ -117,6 +117,16 @@ npm start
 - **内置 MCP 服务器**（18 工具，Streamable HTTP + stdio 桥接）：`POST http://<host>:21196/api/v1/mcp`，详见 [docs/MCP.md](docs/MCP.md)
 - **客户端模拟器**：`cd apps/server && npx tsx tools/sim-client.ts --client-id sim-101 --duration 60`（默认连 `127.0.0.1:21196`）
 
+## 档案对象与 Excel 导入
+
+档案对象（科目 / 时间表 / 课表）除了界面编辑与 ClassIsland 档案 JSON 导入导出外，还支持用一张 **Excel（`.xlsx`）工作簿**批量导入：
+
+- 工作簿包含三张可识别的表：`科目`、`时间表`、`课表`（可只填其中几张），表头位于第 1 行；
+- 界面「档案对象 → 导入 → Excel 表格」可**下载模板 → 选择文件 → 解析并预览 → 确认导入**，预览会给出各表的新增 / 更新 / 跳过数量与逐行问题；
+- 接口：`GET /api/v1/profiles/excel-template`（模板）与 `POST /api/v1/profiles/import-excel`（`dryRun: true` 仅预览），同范围同名对象会更新而不是重复新建；
+- 完整列定义、别名、校验规则与示例见 [docs/EXCEL.md](docs/EXCEL.md)；
+- 自测：`cd apps/server && npx tsx tools/excel-smoke.ts`（不依赖数据库）。
+
 ## 数据与备份
 
 ```bash
@@ -140,6 +150,7 @@ Dockerfile         docker compose 用镜像
 
 - [docs/MCP.md](docs/MCP.md)：MCP 接入、18 个工具、二次确认与操作审计
 - [docs/API.md](docs/API.md)：REST 契约
+- [docs/EXCEL.md](docs/EXCEL.md)：Excel 表格导入规范（科目 / 时间表 / 课表）
 - [docs/DESIGN.md](docs/DESIGN.md)：Material 3 Expressive 设计规范
 
 ## 许可证

@@ -58,6 +58,8 @@
 | POST | `/profiles/import` | body `{ kind: 'subjects'|'timelayouts'|'classplans', profile: CiProfile, scopeType, scopeId, replace? }` → 导入数量 |
 | GET | `/profiles/export` | 查询 `kind`、`ids`（逗号分隔，可空）→ `CiProfile` |
 | GET | `/profiles/preview` | 查询 `instanceId`、`kind` → 该实例实际收到的 `CiProfile`（调试用） |
+| GET | `/profiles/excel-template` | 下载 Excel 导入模板（`.xlsx`，含 科目 / 时间表 / 课表 示例与填写说明） |
+| POST | `/profiles/import-excel` | body `{ workbook（.xlsx base64，上限 8 MB）, scopeType?, scopeId?, dryRun? }` → `ExcelImportResultDto`；规范见 [docs/EXCEL.md](EXCEL.md) |
 
 ## 6. 分发集合（策略 / 凭据 / 默认设置 / 组件）
 

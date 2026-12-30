@@ -1,7 +1,9 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { Allow, IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { Allow, IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import type { CiProfile, ScopeType } from '@archipelago/shared';
 import { ProfilesService, type ClassPlanInput, type ProfileKind, type SubjectInput, type TimeLayoutInput } from './profiles.service';
+import { ProfilesExcelService } from './profiles-excel.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 
 const KINDS: ProfileKind[] = ['subjects', 'timelayouts', 'classplans'];
@@ -21,9 +23,21 @@ class ImportDto {
   @IsOptional() @IsBoolean() replace?: boolean;
 }
 
+class ImportExcelDto {
+  @IsString()
+  @IsNotEmpty()
+  workbook!: string;
+  @IsOptional() @IsIn(['global', 'group', 'instance']) scopeType?: ScopeType;
+  @IsOptional() @IsString() scopeId?: string | null;
+  @IsOptional() @IsBoolean() dryRun?: boolean;
+}
+
 @Controller('profiles')
 export class ProfilesController {
-  constructor(private readonly profiles: ProfilesService) {}
+  constructor(
+    private readonly profiles: ProfilesService,
+    private readonly excel: ProfilesExcelService,
+  ) {}
 
   /* ---------- 科目 ---------- */
 
@@ -120,5 +134,27 @@ export class ProfilesController {
   @Get('preview')
   preview(@Query('instanceId') instanceId: string, @Query('kind') kind: ProfileKind) {
     return this.profiles.previewForInstance(Number(instanceId), KINDS.includes(kind) ? kind : 'subjects');
+  }
+
+  /* ---------- Excel 表格导入（规范见 docs/EXCEL.md） ---------- */
+
+  @Get('excel-template')
+  async excelTemplate(@Res() res: Response): Promise<void> {
+    const buffer = await this.excel.buildTemplate();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="archipelago-import-template.xlsx"');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  }
+
+  @Post('import-excel')
+  @Roles('admin', 'teacher')
+  importExcel(@Body() body: ImportExcelDto) {
+    return this.excel.importWorkbook({
+      workbook: body.workbook,
+      scopeType: body.scopeType ?? 'global',
+      scopeId: body.scopeId ?? null,
+      dryRun: body.dryRun ?? false,
+    });
   }
 }

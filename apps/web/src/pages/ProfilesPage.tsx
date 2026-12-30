@@ -18,6 +18,7 @@ import {
   WEEK_DAY_LABELS,
   type ClassPlanDto,
   type CiProfile,
+  type ExcelImportResultDto,
   type ScopeType,
   type SubjectDto,
   type TimeLayoutDto,
@@ -62,6 +63,17 @@ const EMPTY_ITEM: TimeLayoutItemDto = {
 
 const TIME_INPUT = 'h-10 w-full rounded-md border border-outline bg-surface px-2.5 text-body-medium text-on-surface focus:border-primary focus:border-2 focus:outline-none';
 
+/** 把文件内容转成 base64（分块避免超大参数栈溢出） */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export function ProfilesPage() {
   const { can } = useAuth();
   const { show } = useSnackbar();
@@ -86,6 +98,13 @@ export function ProfilesPage() {
     classes: Array<{ subjectId: string; isChangedClass: boolean; isEnabled: boolean }>;
   } | null>(null);
   const [importDraft, setImportDraft] = useState<{ kind: Kind; scope: ScopeValue; replace: boolean; text: string } | null>(null);
+  const [excelDraft, setExcelDraft] = useState<{
+    scope: ScopeValue;
+    fileName: string;
+    workbook: string;
+    preview: ExcelImportResultDto | null;
+    busy: boolean;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ kind: Kind; id: string; name: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -325,6 +344,91 @@ export function ProfilesPage() {
       setSaving(false);
     }
   };
+
+  /* ---------- Excel 导入 ---------- */
+
+  const switchToExcel = () => {
+    const scope: ScopeValue = importDraft?.scope ?? excelDraft?.scope ?? { scopeType: 'global', scopeId: null };
+    setImportDraft(null);
+    setExcelDraft({ scope, fileName: '', workbook: '', preview: null, busy: false });
+  };
+
+  const switchToJson = () => {
+    const scope: ScopeValue = excelDraft?.scope ?? importDraft?.scope ?? { scopeType: 'global', scopeId: null };
+    setExcelDraft(null);
+    setImportDraft({ kind, scope, replace: false, text: '' });
+  };
+
+  const downloadTemplate = async () => {
+    try {
+      const blob = await api.profiles.excelTemplate();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'archipelago-import-template.xlsx';
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      show(error instanceof Error ? error.message : '下载模板失败', 'error');
+    }
+  };
+
+  const readExcelFile = async (file: File) => {
+    if (file.size > 8 * 1024 * 1024) {
+      show('文件超过 8 MB 上限', 'error');
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      setExcelDraft((prev) => (prev ? { ...prev, fileName: file.name, workbook: arrayBufferToBase64(buffer), preview: null } : prev));
+    } catch {
+      show('读取文件失败', 'error');
+    }
+  };
+
+  const runExcelImport = async (dryRun: boolean) => {
+    if (!excelDraft) return;
+    if (!excelDraft.workbook) {
+      show('请先选择 .xlsx 文件', 'error');
+      return;
+    }
+    if (excelDraft.scope.scopeType !== 'global' && !excelDraft.scope.scopeId) {
+      show('请选择分组或实例', 'error');
+      return;
+    }
+    setExcelDraft({ ...excelDraft, busy: true });
+    try {
+      const result = await api.profiles.importExcel({
+        workbook: excelDraft.workbook,
+        scopeType: excelDraft.scope.scopeType,
+        scopeId: excelDraft.scope.scopeType === 'global' ? null : excelDraft.scope.scopeId,
+        dryRun,
+      });
+      if (dryRun) {
+        setExcelDraft({ ...excelDraft, preview: result, busy: false });
+        show(`预览完成：科目/时间表/课表 预计新增 ${result.subjects.created + result.timelayouts.created + result.classplans.created}，更新 ${result.subjects.updated + result.timelayouts.updated + result.classplans.updated}`, result.errors.length > 0 ? 'info' : 'success');
+        return;
+      }
+      show(
+        `导入完成：科目 新增 ${result.subjects.created} / 更新 ${result.subjects.updated}，时间表 ${result.timelayouts.created} / ${result.timelayouts.updated}，课表 ${result.classplans.created} / ${result.classplans.updated}`,
+        'success',
+      );
+      setExcelDraft(null);
+      invalidateAll();
+    } catch (error) {
+      show(error instanceof Error ? error.message : (dryRun ? '解析失败' : '导入失败'), 'error');
+      setExcelDraft((prev) => (prev ? { ...prev, busy: false } : prev));
+    }
+  };
+
+  const excelPreviewTotal = excelDraft?.preview
+    ? excelDraft.preview.subjects.created +
+      excelDraft.preview.subjects.updated +
+      excelDraft.preview.timelayouts.created +
+      excelDraft.preview.timelayouts.updated +
+      excelDraft.preview.classplans.created +
+      excelDraft.preview.classplans.updated
+    : 0;
 
   const exportCurrent = async () => {
     try {
@@ -831,57 +935,174 @@ export function ProfilesPage() {
         ) : null}
       </Dialog>
 
-      {/* ---------- 导入 ---------- */}
+      {/* ---------- 导入（Excel 表格 / JSON 档案） ---------- */}
       <Dialog
-        open={importDraft !== null}
-        onClose={() => setImportDraft(null)}
+        open={importDraft !== null || excelDraft !== null}
+        onClose={() => {
+          setImportDraft(null);
+          setExcelDraft(null);
+        }}
         size="lg"
-        title="导入 ClassIsland 档案 JSON"
-        description="粘贴或选择导出的档案文件，按对象类型与范围导入。"
+        title={excelDraft ? '从 Excel 导入档案对象' : '导入 ClassIsland 档案 JSON'}
+        description={
+          excelDraft
+            ? '按 docs/EXCEL.md 的工作簿规范，一次导入科目、时间表与课表；可先解析预览，再确认导入。'
+            : '粘贴或选择导出的档案文件，按对象类型与范围导入。'
+        }
         footer={
-          <>
-            <Button variant="text" onClick={() => setImportDraft(null)}>
-              取消
-            </Button>
-            <Button loading={saving} onClick={submitImport}>
-              开始导入
-            </Button>
-          </>
+          excelDraft ? (
+            <>
+              <Button
+                variant="text"
+                onClick={() => {
+                  setExcelDraft(null);
+                }}
+              >
+                取消
+              </Button>
+              <Button variant="tonal" icon={<Download className="size-4" />} onClick={downloadTemplate}>
+                下载模板
+              </Button>
+              <Button variant="outlined" loading={excelDraft.busy} disabled={!excelDraft.workbook} onClick={() => void runExcelImport(true)}>
+                解析并预览
+              </Button>
+              <Button loading={excelDraft.busy} disabled={!excelDraft.preview || excelDraft.busy || excelPreviewTotal === 0} onClick={() => void runExcelImport(false)}>
+                确认导入
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="text" onClick={() => setImportDraft(null)}>
+                取消
+              </Button>
+              <Button loading={saving} onClick={submitImport}>
+                开始导入
+              </Button>
+            </>
+          )
         }
       >
-        {importDraft ? (
-          <div className="space-y-4">
-            <Select
-              label="导入对象类型"
-              value={importDraft.kind}
-              onChange={(e) => setImportDraft({ ...importDraft, kind: e.target.value as Kind })}
-              options={KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
-            />
-            <ScopePicker value={importDraft.scope} onChange={(scope) => setImportDraft({ ...importDraft, scope })} groups={groupList} instances={instanceList} />
-            <div className="rounded-lg bg-surface-container-high p-4">
-              <Switch checked={importDraft.replace} onChange={(v) => setImportDraft({ ...importDraft, replace: v })} label="覆盖导入（同 ID 对象覆盖，其他删除）" description="关闭时仅新增或覆盖同 ID 的对象，保留原有对象" />
+        <div className="space-y-4">
+          <SegmentedButton
+            value={excelDraft ? 'excel' : 'json'}
+            onChange={(mode) => (mode === 'excel' ? switchToExcel() : switchToJson())}
+            options={[
+              { value: 'excel', label: 'Excel 表格' },
+              { value: 'json', label: 'JSON 档案' },
+            ]}
+          />
+
+          {excelDraft ? (
+            <div className="space-y-4">
+              <ScopePicker
+                value={excelDraft.scope}
+                onChange={(scope) => setExcelDraft({ ...excelDraft, scope, preview: null })}
+                groups={groupList}
+                instances={instanceList}
+              />
+              <div className="rounded-lg bg-secondary-container/60 px-4 py-3 text-body-small text-on-secondary-container">
+                工作簿需包含「科目」「时间表」「课表」三张工作表（可只填其中几张），表头位于第 1 行；同范围内同名的对象会被更新，其余新建。完整列定义见{' '}
+                <span className="font-mono">docs/EXCEL.md</span>，也可以先点底部「下载模板」。
+              </div>
+              <div>
+                <label className="mb-1.5 block text-label-large text-on-surface-variant">选择 Excel 文件（.xlsx）</label>
+                <input
+                  type="file"
+                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  className="block w-full text-body-small text-on-surface-variant file:mr-3 file:rounded-full file:border-0 file:bg-secondary-container file:px-4 file:py-2 file:text-label-large file:text-on-secondary-container"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (file) await readExcelFile(file);
+                  }}
+                />
+                {excelDraft.fileName ? (
+                  <div className="mt-2">
+                    <Badge tone="primary">已选择：{excelDraft.fileName}</Badge>
+                  </div>
+                ) : null}
+              </div>
+
+              {excelDraft.preview ? (
+                <div className="space-y-3">
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {([
+                      ['科目', excelDraft.preview.subjects],
+                      ['时间表', excelDraft.preview.timelayouts],
+                      ['课表', excelDraft.preview.classplans],
+                    ] as const).map(([label, stat]) => (
+                      <div key={label} className="rounded-lg bg-surface-container-high px-4 py-3">
+                        <div className="text-label-large text-on-surface-variant">{label}</div>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <Badge tone="tertiary">新增 {stat.created}</Badge>
+                          <Badge tone="primary">更新 {stat.updated}</Badge>
+                          {stat.skipped > 0 ? <Badge tone="error">跳过 {stat.skipped}</Badge> : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {excelDraft.preview.errors.length > 0 ? (
+                    <div className="rounded-lg bg-error-container p-4 text-on-error-container">
+                      <div className="text-title-small">需修正的 {excelDraft.preview.errors.length} 处问题（出错行会被跳过，其余行照常导入）</div>
+                      <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-body-small">
+                        {excelDraft.preview.errors.map((err, index) => (
+                          <li key={index}>
+                            [{err.sheet} 第 {err.row} 行] {err.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {excelDraft.preview.warnings.length > 0 ? (
+                    <div className="rounded-lg bg-surface-container-high p-4">
+                      <div className="text-title-small text-on-surface">提醒 {excelDraft.preview.warnings.length} 条</div>
+                      <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto text-body-small text-on-surface-variant">
+                        {excelDraft.preview.warnings.map((item, index) => (
+                          <li key={index}>
+                            [{item.sheet} 第 {item.row} 行] {item.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-body-small text-on-surface-variant">选择 .xlsx 文件后点击「解析并预览」查看将要新增 / 更新 / 跳过的条目，确认无误后再「确认导入」。</p>
+              )}
             </div>
-            <div>
-              <label className="mb-1.5 block text-label-large text-on-surface-variant">选择档案文件（可选）</label>
-              <input
-                type="file"
-                accept="application/json,.json"
-                className="block w-full text-body-small text-on-surface-variant file:mr-3 file:rounded-full file:border-0 file:bg-secondary-container file:px-4 file:py-2 file:text-label-large file:text-on-secondary-container"
-                onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  if (file) setImportDraft({ ...importDraft, text: await file.text() });
-                }}
+          ) : importDraft ? (
+            <div className="space-y-4">
+              <Select
+                label="导入对象类型"
+                value={importDraft.kind}
+                onChange={(e) => setImportDraft({ ...importDraft, kind: e.target.value as Kind })}
+                options={KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
+              />
+              <ScopePicker value={importDraft.scope} onChange={(scope) => setImportDraft({ ...importDraft, scope })} groups={groupList} instances={instanceList} />
+              <div className="rounded-lg bg-surface-container-high p-4">
+                <Switch checked={importDraft.replace} onChange={(v) => setImportDraft({ ...importDraft, replace: v })} label="覆盖导入（同 ID 对象覆盖，其他删除）" description="关闭时仅新增或覆盖同 ID 的对象，保留原有对象" />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-label-large text-on-surface-variant">选择档案文件（可选）</label>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="block w-full text-body-small text-on-surface-variant file:mr-3 file:rounded-full file:border-0 file:bg-secondary-container file:px-4 file:py-2 file:text-label-large file:text-on-secondary-container"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (file) setImportDraft({ ...importDraft, text: await file.text() });
+                  }}
+                />
+              </div>
+              <TextArea
+                label="档案 JSON"
+                rows={10}
+                value={importDraft.text}
+                onChange={(e) => setImportDraft({ ...importDraft, text: e.target.value })}
+                hint="格式：{ Name, Subjects: {GUID: CiSubject}, TimeLayouts: {GUID: CiTimeLayout}, ClassPlans: {GUID: CiClassPlan} }"
               />
             </div>
-            <TextArea
-              label="档案 JSON"
-              rows={10}
-              value={importDraft.text}
-              onChange={(e) => setImportDraft({ ...importDraft, text: e.target.value })}
-              hint="格式：{ Name, Subjects: {GUID: CiSubject}, TimeLayouts: {GUID: CiTimeLayout}, ClassPlans: {GUID: CiClassPlan} }"
-            />
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </Dialog>
 
       {/* ---------- 删除确认 ---------- */}

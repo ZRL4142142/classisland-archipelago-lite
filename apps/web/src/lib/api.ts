@@ -8,6 +8,7 @@ import type {
   DashboardDto,
   DistributionKind,
   DistributionSetDto,
+  ExcelImportResultDto,
   GroupDto,
   InstanceDetailDto,
   InstanceDto,
@@ -187,6 +188,27 @@ export const api = {
       post<{ imported: number; replaced: number }>('/profiles/import', body),
     export: (kind: string, ids?: string[]) => get<CiProfile>('/profiles/export', { kind, ids: ids?.join(',') }),
     preview: (instanceId: number, kind: string) => get<CiProfile>('/profiles/preview', { instanceId, kind }),
+    /** 解析 Excel 模板（.xlsx）：预览或正式导入科目/时间表/课表 */
+    importExcel: (body: { workbook: string; scopeType?: ScopeType; scopeId?: string | null; dryRun?: boolean }) =>
+      post<ExcelImportResultDto>('/profiles/import-excel', body),
+    /** 下载 Excel 导入模板（带鉴权） */
+    excelTemplate: async (): Promise<Blob> => {
+      const token = getToken();
+      const response = await fetch(buildUrl('/profiles/excel-template'), {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) {
+        let message = `下载模板失败（${response.status}）`;
+        try {
+          const data = (await response.json()) as { message?: unknown };
+          if (data?.message) message = String(data.message);
+        } catch {
+          /* ignore */
+        }
+        throw new ApiError(response.status, message);
+      }
+      return response.blob();
+    },
   },
   distribution: {
     list: (kind: DistributionKind) => get<DistributionSetDto[]>(`/distribution/${kind}`),
