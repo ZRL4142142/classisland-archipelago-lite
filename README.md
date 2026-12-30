@@ -11,9 +11,9 @@
 
 ## 雨云云应用一键部署
 
-[![通过雨云一键部署](https://rainyun-apps.cn-nb1.rains3.com/materials/deploy-on-rainyun-cn.svg)](https://app.rainyun.com/apps/rca/store/YOUR_APP_ID?ref=577750)
+[![通过雨云一键部署](https://rainyun-apps.cn-nb1.rains3.com/materials/deploy-on-rainyun-cn.svg)](https://app.rainyun.com/apps/rca/store/8264?ref=577750)
 
-> 应用上架雨云云应用商店后，请把上面链接中的 `YOUR_APP_ID` 替换为商店详情页的应用 ID（推广参数 UID `577750` 已填好）。
+> 点击上方按钮即可在雨云云应用一键部署；推广参数 UID `577750` 已带上。
 
 也可以在 [雨云云应用](https://app.rainyun.com/apps/rca/project) 项目里手动部署：
 
