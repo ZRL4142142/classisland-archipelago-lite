@@ -1,0 +1,25 @@
+services:
+  archipelago-lite:
+    build: .
+    image: classisland-archipelago-lite:latest
+    container_name: archipelago-lite
+    restart: unless-stopped
+    ports:
+      - "21196:21196"
+    environment:
+      # 单端口：Web（HTTP/1.1）与 gRPC（h2c）共用 21196
+      GATEWAY_PORT: "21196"
+      DB_TYPE: sqlite
+      SQLITE_PATH: /app/data/archipelago.db
+      # 管理员账号（首次启动自动创建）
+      ADMIN_USERNAME: "admin"
+      ADMIN_PASSWORD: "admin12345"
+      ORGANIZATION_NAME: "示例学校"
+      # 上生产时：设 NODE_ENV=production 并改掉 JWT_SECRET 与 ADMIN_PASSWORD（服务端会拒绝默认值启动）
+      # NODE_ENV: production
+      # JWT_SECRET: "请换成 >=16 位的随机串"
+      # 客户端能访问到的地址（内网 IP 或域名），用于生成客户端接入预设；不填则用请求地址
+      # PUBLIC_HTTP_URL: "http://192.168.1.10:21196"
+      # PUBLIC_GRPC_URL: "http://192.168.1.10:21196"
+    volumes:
+      - ./data:/app/data

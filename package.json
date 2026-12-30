@@ -1,0 +1,28 @@
+{
+  "name": "classisland-archipelago-lite",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Archipelago Lite 群岛集控轻量版（Cyrene MSP 2.0 协议）— 单端口 + SQLite 零依赖，NestJS + React + Vite + Tailwind + Material 3 Expressive",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "predev": "npm run build -w @archipelago/shared",
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev -w @archipelago/server\" \"npm run dev -w @archipelago/web\"",
+    "build": "npm run build -w @archipelago/shared && npm run build -w @archipelago/server && npm run build -w @archipelago/web",
+    "start": "npm run start -w @archipelago/server",
+    "sim": "npm run sim -w @archipelago/server",
+    "typecheck": "npm run typecheck -w @archipelago/server && npm run typecheck -w @archipelago/web",
+    "test": "npm run test -w @archipelago/server"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "typescript": "~6.0.3",
+    "@types/node": "^26.6.12"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

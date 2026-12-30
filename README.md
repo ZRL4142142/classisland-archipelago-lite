@@ -1,0 +1,114 @@
+# Archipelago Lite · 群岛集控轻量版
+
+> 全套 ClassIsland 集控，塞进 **一个进程、一个端口、一个 SQLite 文件**。
+
+[![CI](https://github.com/ZRL4142142/classisland-archipelago-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/ZRL4142142/classisland-archipelago-lite/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/Node-%E2%89%A522.5-3c873a?logo=node.js)](https://nodejs.org)
+[![SQLite](https://img.shields.io/badge/DB-SQLite%20%E9%9B%B6%E4%BE%9D%E8%B5%96-003b57?logo=sqlite)](https://sqlite.org)
+
+**Archipelago Lite** 是 [Archipelago 群岛集控](https://github.com/ZRL4142142/classisland-archipelago) 的轻量版：专为**单校、年级组、实验室、网络隔离环境**准备的"盒子"——装上就能用，不用装 MySQL、不用开两个端口、不用配反向代理。
+
+## 3 分钟上手
+
+### Docker（一条命令）
+
+```bash
+docker compose up -d --build
+# 打开 http://localhost:21196 ，默认账号 admin / admin12345
+```
+
+数据存在 `./data/archipelago.db`（compose 已挂载到容器的 `/app/data`），重新部署不丢配置。
+
+### 原生 Node
+
+> 前置：Node.js ≥ 22.5（内置 SQLite 构建需要）、npm ≥ 10。**不需要 MySQL / Redis / Python。**
+
+```bash
+npm install
+npm run build
+npm start
+# 打开 http://localhost:21196
+```
+
+首次启动会自动创建 SQLite 数据库（`apps/server/data/archipelago.db`）、管理员账号与服务端 PGP 密钥。
+
+## 运行形态
+
+| 项 | Archipelago Lite（本仓库） | Archipelago 主仓 |
+| --- | --- | --- |
+| 定位 | 单租户"盒子" | 功能齐全的集控平台（可多租户） |
+| 数据库 | **默认 SQLite**，零外部依赖（可切 MySQL） | MySQL 8 |
+| 端口 | **单端口 `21196`**：HTTP/1.1（Web）与 h2c（gRPC）同端口 | HTTP `50050` + gRPC `50051` |
+| 功能 | 与主仓一致（含 MCP、集控文件、模拟器） | 与主仓一致 |
+| 部署 | `docker compose up` / `npm start` | 需 MySQL 与反向代理 |
+
+> 代码同源：Lite = 主仓 + 轻量默认值（SQLite 默认、单端口网关默认 21196、Docker 打包）。两仓的 `apps/server/src` 逻辑一致，便于互相回移修复。
+
+## 单端口是怎么做到的
+
+`apps/server/src/modules/gateway/gateway.service.ts`：
+
+- 对外只监听一个 TCP 端口（默认 `21196`，`GATEWAY_PORT=0` 可关闭），内部 HTTP / gRPC 只监听回环；
+- **按连接首部嗅探协议**：读到 HTTP/2 客户端前置帧（`PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n`）就转发到 gRPC 端口，其余（HTTP/1.1）转发到 Web 端口；
+- L4 隧道原样转发字节流，不解析 HTTP/2 帧——trailers、双向流、keepalive 全部透明；
+- 可选 TLS：设 `GATEWAY_TLS_CERT` / `GATEWAY_TLS_KEY` 后按 ALPN 协商结果分流（`h2` → gRPC，`http/1.1` → Web）。
+
+**已知取舍**：走网关时内部服务看到的对端是网关回环地址，单端口模式下实例的 `remoteAddress` 会记录为 `127.0.0.1`。需要真实客户端 IP 时，设 `GATEWAY_PORT=0` 回到双端口（`HTTP_PORT`/`GRPC_PORT`）。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `GATEWAY_PORT` | `21196` | 对外单端口（Web + gRPC）；`0` 关闭网关，退回双端口 |
+| `GATEWAY_BIND` | `0.0.0.0` | 网关监听地址 |
+| `INTERNAL_BIND` | 网关开启时 `127.0.0.1` | 内部 HTTP/gRPC 监听地址 |
+| `HTTP_PORT` / `GRPC_PORT` | `50050` / `50051` | 网关关闭时的内部端口 |
+| `PUBLIC_HTTP_URL` / `PUBLIC_GRPC_URL` | 自动指向网关端口 | 生成客户端接入预设用的对外地址 |
+| `DB_TYPE` | `sqlite` | `sqlite`（默认）或 `mysql` |
+| `SQLITE_PATH` | `data/archipelago.db` | SQLite 文件路径 |
+| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | — | 仅 `DB_TYPE=mysql` 时使用 |
+| `JWT_SECRET` | 开发默认值 | **生产环境（`NODE_ENV=production`）必须改为 ≥16 位随机串**，否则拒绝启动 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin12345` | 首次启动创建的管理员；生产环境拒绝默认密码 |
+| `SEED_DEMO` | `false` | 写入演示数据（实例、档案、分发、命令等） |
+
+完整示例见 [`apps/server/.env.example`](apps/server/.env.example)。
+
+## 可信基建与 AI 原生（与主仓一致）
+
+- **CI**：`.github/workflows/ci.yml` —— `npm ci` → 构建 shared → `typecheck` → `build` → `npm test`
+- **单元测试**：`npm test`（Vitest，11 项）覆盖二次确认令牌与环境变量校验
+- **写操作二次确认**：MCP 的 5 个写工具必须带 `confirmToken`（HMAC 绑定工具 + 身份 + 参数 + 3 分钟）再调用才执行
+- **全量操作审计**：每次写操作（待确认 / 被拒 / 成功 / 失败）写入 `operation_logs`，可用 `list_operation_logs` 或 `GET /api/v1/operation-logs` 查询
+- **考前巡检**：MCP 工具 `pre_exam_inspection` 一次给出离线/失联终端、近 24h 命令失败、崩溃审计与处置建议
+- **内置 MCP 服务器**（18 工具，Streamable HTTP + stdio 桥接）：`POST http://<host>:21196/api/v1/mcp`，详见 [docs/MCP.md](docs/MCP.md)
+- **客户端模拟器**：`cd apps/server && npx tsx tools/sim-client.ts --client-id sim-101 --duration 60`（默认连 `127.0.0.1:21196`）
+
+## 数据与备份
+
+```bash
+# 停服后冷备份（最简单）
+cp data/archipelago.db backup-$(date +%F).db
+# 或在线热备份（SQLite 在线备份 API）
+sqlite3 data/archipelago.db ".backup 'backup.db'"
+```
+
+## 目录结构
+
+```
+apps/server/        NestJS 服务（SQLite 默认 + 单端口网关）
+  src/modules/gateway/   单端口协议嗅探网关
+apps/web/           React + Vite 前端（构建产物由后端托管）
+packages/shared/    协议常量与共享类型
+Dockerfile         docker compose 用镜像
+```
+
+## 文档
+
+- [docs/MCP.md](docs/MCP.md)：MCP 接入、18 个工具、二次确认与操作审计
+- [docs/API.md](docs/API.md)：REST 契约
+- [docs/DESIGN.md](docs/DESIGN.md)：Material 3 Expressive 设计规范
+
+## 许可证
+
+[MIT License](LICENSE)，Copyright © 2026 ZRL4142142。
