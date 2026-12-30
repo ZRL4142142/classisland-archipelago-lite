@@ -23,6 +23,25 @@
 - 环境变量：`NODE_ENV=production`、`JWT_SECRET`（≥16 位且非默认值）、`ADMIN_PASSWORD`（非 `admin12345`）
 - 首次启动约 10 秒后可用，用安装时填写的管理员账号登录
 
+## 界面预览
+
+| 仪表盘 | 实例管理 | 命令下发 |
+| --- | --- | --- |
+| ![仪表盘](screenshots/02-dashboard.png) | ![实例管理](screenshots/03-instances.png) | ![命令下发](screenshots/08-commands.png) |
+
+<details>
+<summary>更多截图（登录 / 分组 / 档案 / 分发配置 / 集控文件 / 审计 / 上传 / 用户 / 设置）</summary>
+
+| | |
+| --- | --- |
+| ![登录](screenshots/01-login.png) | ![分组](screenshots/04-groups.png) |
+| ![档案](screenshots/05-profiles.png) | ![分发配置](screenshots/06-distribution.png) |
+| ![集控文件](screenshots/07-management-files.png) | ![审计](screenshots/09-audits.png) |
+| ![上传](screenshots/10-uploads.png) | ![用户](screenshots/11-users.png) |
+| ![设置](screenshots/12-settings.png) | |
+
+</details>
+
 ## 3 分钟上手
 
 ### Docker（一条命令）
