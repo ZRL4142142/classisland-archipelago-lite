@@ -39,7 +39,7 @@ COPY --from=build /app/apps/web/dist ./apps/web/dist
 COPY --from=build /app/apps/web/package.json ./apps/web/package.json
 COPY --from=build /app/packages/shared ./packages/shared
 
-USER archipelago
+# 以 root 运行：云应用平台挂载的持久化卷（如 /app/data）通常归 root 所有，非 root 用户会 SQLITE_CANTOPEN
 VOLUME ["/app/data"]
 EXPOSE 21196
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
