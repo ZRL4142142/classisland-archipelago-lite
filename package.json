@@ -1,6 +1,6 @@
 {
   "name": "classisland-archipelago-lite",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "MIT",
   "description": "Archipelago Lite 群岛集控轻量版（Cyrene MSP 2.0 协议）— 单端口 + SQLite 零依赖，NestJS + React + Vite + Tailwind + Material 3 Expressive",
