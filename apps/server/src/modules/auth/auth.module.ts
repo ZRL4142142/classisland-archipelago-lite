@@ -3,12 +3,16 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { UsersModule } from '../users/users.module';
+import { InvitationsModule } from '../invitations/invitations.module';
+import { SettingsModule } from '../settings/settings.module';
 import { AppConfigService } from '../../config/app-config.service';
 
 @Global()
 @Module({
   imports: [
     UsersModule,
+    InvitationsModule,
+    SettingsModule,
     JwtModule.registerAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => ({

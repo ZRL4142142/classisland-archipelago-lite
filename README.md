@@ -110,12 +110,14 @@ npm start
 ## 可信基建与 AI 原生（与主仓一致）
 
 - **CI**：`.github/workflows/ci.yml` —— `npm ci` → 构建 shared → `typecheck` → `build` → `npm test`
-- **单元测试**：`npm test`（Vitest，11 项）覆盖二次确认令牌与环境变量校验
+- **单元测试**：`npm test`（Vitest，26 项）覆盖二次确认令牌、环境变量校验、TOTP（RFC 6238 向量）、日志快照解析与 API Key 工具
 - **写操作二次确认**：MCP 的 5 个写工具必须带 `confirmToken`（HMAC 绑定工具 + 身份 + 参数 + 3 分钟）再调用才执行
 - **全量操作审计**：每次写操作（待确认 / 被拒 / 成功 / 失败）写入 `operation_logs`，可用 `list_operation_logs` 或 `GET /api/v1/operation-logs` 查询
 - **考前巡检**：MCP 工具 `pre_exam_inspection` 一次给出离线/失联终端、近 24h 命令失败、崩溃审计与处置建议
-- **内置 MCP 服务器**（18 工具，Streamable HTTP + stdio 桥接）：`POST http://<host>:21196/api/v1/mcp`，详见 [docs/MCP.md](docs/MCP.md)
+- **内置 MCP 服务器**（19 工具，Streamable HTTP + stdio 桥接）：`POST http://<host>:21196/api/v1/mcp`，详见 [docs/MCP.md](docs/MCP.md)
 - **客户端模拟器**：`cd apps/server && npx tsx tools/sim-client.ts --client-id sim-101 --duration 60`（默认连 `127.0.0.1:21196`）
+- **运行日志快照**：实例详情一键「拉取运行日志」（`GetClientConfig` → `Logs`），客户端回传后在「客户端上传」里解析成结构化条目（时间 / 级别 / 来源 / 消息），支持级别过滤与关键字搜索；MCP `get_instance_logs` 可直接读取，接口 `GET /api/v1/uploads/:id/logs`
+- **账号安全与成员协作**：TOTP 两步验证（含 10 枚一次性恢复码）、成员邀请链接（带角色与有效期自助注册）、按角色发放的 API Key（`ak_` 前缀、只存 SHA-256 哈希、可轮换 / 停用 / 过期，REST 与 MCP 通用）
 
 ## 档案对象与 Excel 导入
 
@@ -126,6 +128,14 @@ npm start
 - 接口：`GET /api/v1/profiles/excel-template`（模板）与 `POST /api/v1/profiles/import-excel`（`dryRun: true` 仅预览），同范围同名对象会更新而不是重复新建；
 - 完整列定义、别名、校验规则与示例见 [docs/EXCEL.md](docs/EXCEL.md)；
 - 自测：`cd apps/server && npx tsx tools/excel-smoke.ts`（不依赖数据库）。
+
+## 运行日志 / 两步验证 / 成员邀请 / API Key（与主仓一致）
+
+- **运行日志快照**：实例详情「拉取运行日志」下发 `GetClientConfig`（`configType = Logs`）；客户端回传后可在「客户端上传」查看结构化条目，或用 `GET /api/v1/uploads/:id/logs`、MCP `get_instance_logs` 读取；
+- **TOTP 两步验证**：设置页「账号安全」绑定验证器（RFC 6238，6 位 / 30 秒），启用后返回 10 枚一次性恢复码；登录时先返回 `{ twoFactorRequired: true }` 质询，再提交 `totpCode` 或 `recoveryCode`；
+- **成员邀请**：管理员在「成员管理」生成带角色与有效期（1–720 小时）的邀请链接，受邀人打开 `/register` 自助注册并自动登录，链接使用一次即失效；
+- **API Key**：设置页「API Key」创建 `ak_` 前缀密钥（只存 SHA-256 哈希、可设角色与过期），同时适用于 REST 与 MCP；轮换后旧 Key 立即失效，停用后返回 401；
+- **自测**：`cd apps/server && npx tsx tools/security-smoke.ts`（账号安全与成员联动）、`npx tsx tools/mcp-smoke.ts --with-stdio`（19 工具）。
 
 ## 数据与备份
 
@@ -148,10 +158,18 @@ Dockerfile         docker compose 用镜像
 
 ## 文档
 
-- [docs/MCP.md](docs/MCP.md)：MCP 接入、18 个工具、二次确认与操作审计
+- [docs/MCP.md](docs/MCP.md)：MCP 接入、19 个工具、三种令牌（MCP 令牌 / API Key / JWT）、二次确认与操作审计
 - [docs/API.md](docs/API.md)：REST 契约
 - [docs/EXCEL.md](docs/EXCEL.md)：Excel 表格导入规范（科目 / 时间表 / 课表）
 - [docs/DESIGN.md](docs/DESIGN.md)：Material 3 Expressive 设计规范
+
+## 声明
+
+本项目（Archipelago Lite · 群岛集控轻量版）是独立开发的第三方开源项目，**与 ClassIsland 及其维护组（ClassIsland 组织与项目维护者）没有任何隶属、合作、赞助或官方关联**。
+
+- ClassIsland 是其对应权利人的项目与名称；本项目只是兼容 ClassIsland 客户端所用 Cyrene MSP 协议（`2.0.0.0`）的集控服务端实现，协议定义取自官方公开仓库，用于互操作与学习。
+- 本项目的功能、发布与言论均由本项目作者负责，不代表 ClassIsland 官方立场；问题反馈请提交到本项目仓库，而非 ClassIsland 官方渠道。
+- 本项目以 MIT 许可开源，与 ClassIsland 的许可无关；使用、部署与分发请自行评估合规性。
 
 ## 许可证
 

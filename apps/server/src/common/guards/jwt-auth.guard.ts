@@ -3,6 +3,9 @@ import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { IS_PUBLIC_KEY } from '../decorators/roles.decorator';
 import { UsersService } from '../../modules/users/users.service';
+import { ApiKeysService } from '../../modules/api-keys/api-keys.service';
+import { isApiKey } from '../../modules/api-keys/api-key.util';
+import type { UserEntity } from '../../database/entities';
 
 export function extractToken(request: any): string | null {
   const header: string | undefined = request?.headers?.authorization;
@@ -18,6 +21,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
     private readonly users: UsersService,
+    private readonly apiKeys: ApiKeysService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -30,6 +34,19 @@ export class JwtAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const token = extractToken(request);
     if (!token) throw new UnauthorizedException('未登录或登录已过期');
+
+    if (isApiKey(token)) {
+      const key = await this.apiKeys.authenticate(token);
+      if (!key) throw new UnauthorizedException('API Key 无效、已停用或已过期');
+      request.user = {
+        id: -key.id,
+        username: `api-key:${key.name}`,
+        displayName: key.name,
+        role: key.role,
+        isActive: true,
+      } as UserEntity;
+      return true;
+    }
 
     let payload: { sub: number };
     try {

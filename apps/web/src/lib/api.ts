@@ -1,4 +1,6 @@
 import type {
+  ApiKeyCreateResultDto,
+  ApiKeyDto,
   AuditLogDto,
   CiProfile,
   ClassPlanDto,
@@ -12,14 +14,21 @@ import type {
   GroupDto,
   InstanceDetailDto,
   InstanceDto,
+  InvitationDto,
+  InvitationInfoDto,
+  LogSnapshotDto,
   LoginResponse,
+  LoginResult,
   McpInfoDto,
   Paginated,
+  RegisterRequest,
   ScopeType,
   ServerKeyInfoDto,
   SettingsDto,
   SubjectDto,
   TimeLayoutDto,
+  TotpEnableResultDto,
+  TotpSetupDto,
   UserDto,
   UserRole,
 } from '@archipelago/shared';
@@ -139,9 +148,15 @@ export interface ManifestTemplate {
 
 export const api = {
   auth: {
-    login: (username: string, password: string) => post<LoginResponse>('/auth/login', { username, password }),
+    login: (username: string, password: string, extra?: { totpCode?: string; recoveryCode?: string }) =>
+      post<LoginResult>('/auth/login', { username, password, ...extra }),
     me: () => get<UserDto>('/auth/me'),
     changePassword: (oldPassword: string, newPassword: string) => post<void>('/auth/password', { oldPassword, newPassword }),
+    register: (body: RegisterRequest) => post<LoginResponse>('/auth/register', body),
+    invitationInfo: (token: string) => get<InvitationInfoDto>(`/auth/invitations/${encodeURIComponent(token)}`),
+    totpSetup: () => post<TotpSetupDto>('/auth/totp/setup'),
+    totpEnable: (code: string) => post<TotpEnableResultDto>('/auth/totp/enable', { code }),
+    totpDisable: (password: string) => post<void>('/auth/totp/disable', { password }),
   },
   dashboard: {
     get: () => get<DashboardDto>('/dashboard'),
@@ -228,7 +243,19 @@ export const api = {
   uploads: {
     list: (params: { instanceId?: number; configType?: number; page?: number; pageSize?: number } = {}) => get<Paginated<ConfigUploadDto>>('/uploads', params as Query),
     detail: (id: number) => get<ConfigUploadDto>(`/uploads/${id}`),
+    logs: (id: number) => get<LogSnapshotDto>(`/uploads/${id}/logs`),
     remove: (id: number) => del<{ success: boolean }>(`/uploads/${id}`),
+  },
+  invitations: {
+    list: () => get<InvitationDto[]>('/invitations'),
+    create: (body: { role: UserRole; note?: string; expiresInHours?: number }) => post<InvitationDto>('/invitations', body),
+    remove: (id: number) => del<{ success: boolean }>(`/invitations/${id}`),
+  },
+  apiKeys: {
+    list: () => get<ApiKeyDto[]>('/api-keys'),
+    create: (body: { name: string; role: UserRole; expiresInDays?: number }) => post<ApiKeyCreateResultDto>('/api-keys', body),
+    rotate: (id: number) => post<ApiKeyCreateResultDto>(`/api-keys/${id}/rotate`),
+    revoke: (id: number) => del<ApiKeyDto>(`/api-keys/${id}`),
   },
   users: {
     list: () => get<UserDto[]>('/users'),

@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDateTime, formatRelative } from '../lib/format';
 import { PageHeader } from '../components/layout/PageHeader';
+import { InvitationsCard } from '../components/InvitationsCard';
 import {
   Badge,
   Button,
@@ -127,6 +128,7 @@ export function UsersPage() {
       },
       { key: 'role', header: '角色', render: (row) => <Badge tone={row.role === 'admin' ? 'tertiary' : row.role === 'teacher' ? 'primary' : 'neutral'}>{ROLE_LABELS[row.role]}</Badge> },
       { key: 'status', header: '状态', render: (row) => (row.isActive ? <Badge tone="success">启用</Badge> : <Badge>已停用</Badge>) },
+      { key: '2fa', header: '两步验证', render: (row) => (row.totpEnabled ? <Badge tone="tertiary">已启用</Badge> : <Badge>未启用</Badge>) },
       { key: 'login', header: '最近登录', render: (row) => formatRelative(row.lastLoginAt) },
       { key: 'created', header: '创建时间', render: (row) => formatDateTime(row.createdAt) },
       {
@@ -161,8 +163,8 @@ export function UsersPage() {
     <div className="space-y-6">
       <PageHeader
         icon={<UserCog className="size-6" />}
-        title="用户管理"
-        description="维护控制台账号与角色。角色决定用户能执行哪些操作。"
+        title="成员管理"
+        description="维护控制台成员、角色与两步验证状态。角色决定成员能执行哪些操作。"
         actions={
           <Button icon={<Plus className="size-4" />} onClick={() => openEditor()}>
             新建用户
@@ -177,6 +179,8 @@ export function UsersPage() {
         loading={list.isLoading}
         empty={<EmptyState icon={<UserCog className="size-8" />} title="还没有用户" description="创建第一个用户以分配控制台权限。" />}
       />
+
+      <InvitationsCard />
 
       <Dialog
         open={draft !== null}

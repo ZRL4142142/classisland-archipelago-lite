@@ -411,6 +411,8 @@ export interface UserDto {
   displayName: string;
   role: UserRole;
   isActive: boolean;
+  /** 是否已启用 TOTP 两步验证 */
+  totpEnabled: boolean;
   createdAt: string;
   lastLoginAt: string | null;
 }
@@ -418,6 +420,17 @@ export interface UserDto {
 export interface LoginResponse {
   accessToken: string;
   user: UserDto;
+}
+
+/** 已启用两步验证的账号在只提交密码时收到的质询 */
+export interface LoginChallenge {
+  twoFactorRequired: true;
+}
+
+export type LoginResult = LoginResponse | LoginChallenge;
+
+export function isLoginChallenge(result: LoginResult): result is LoginChallenge {
+  return (result as LoginChallenge).twoFactorRequired === true;
 }
 
 export type ScopeType = 'global' | 'group' | 'instance';
@@ -723,3 +736,269 @@ export interface McpInfoDto {
     stdio: string;
   };
 }
+
+/* ------------------------------------------------------------------ *
+ * 7. 运行日志快照 / 两步验证（TOTP）/ 成员邀请 / API Key
+ * ------------------------------------------------------------------ */
+
+/** ConfigTypes.Logs */
+export const CONFIG_TYPE_LOGS = 5;
+
+export interface LogSnapshotEntry {
+  /** 条目序号（从 1 开始） */
+  index: number;
+  time: string | null;
+  /** 归一化后的级别：trace / debug / info / warn / error / fatal，无法识别时为原值 */
+  level: string | null;
+  source: string | null;
+  message: string;
+  /** 原始条目（对象条目为其 JSON 字符串） */
+  raw: string;
+}
+
+export interface LogSnapshotSummary {
+  total: number;
+  byLevel: Record<string, number>;
+}
+
+export interface LogSnapshotDto {
+  uploadId: number;
+  instanceId: number;
+  instanceName: string;
+  cuid: string;
+  requestGuid: string;
+  createdAt: string;
+  summary: LogSnapshotSummary;
+  entries: LogSnapshotEntry[];
+}
+
+const LOG_LEVEL_ALIASES: Record<string, string> = {
+  trace: 'trace',
+  verbose: 'trace',
+  vrb: 'trace',
+  debug: 'debug',
+  dbug: 'debug',
+  info: 'info',
+  information: 'info',
+  informational: 'info',
+  inf: 'info',
+  warn: 'warn',
+  warning: 'warn',
+  wrn: 'warn',
+  err: 'error',
+  error: 'error',
+  fatal: 'fatal',
+  critical: 'fatal',
+  crit: 'fatal',
+  ftl: 'fatal',
+};
+
+export function normalizeLogLevel(level: string | null | undefined): string | null {
+  if (level === null || level === undefined) return null;
+  const raw = String(level).trim();
+  if (!raw) return null;
+  return LOG_LEVEL_ALIASES[raw.toLowerCase()] ?? raw.toLowerCase();
+}
+
+function pickLogField(obj: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+function normalizeLogTime(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d{10}$/.test(trimmed)) return new Date(Number(trimmed) * 1000).toISOString();
+  if (/^\d{13}$/.test(trimmed)) return new Date(Number(trimmed)).toISOString();
+  return trimmed;
+}
+
+const LOG_LINE_PATTERNS: RegExp[] = [
+  /^\[(?<time>[^\]]+)\]\s*\[(?<level>[A-Za-z]+)\]\s*(?<message>.*)$/,
+  /^(?<time>\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+\[?(?<level>TRACE|VERBOSE|DEBUG|DBUG|INFO|INFORMATION|WARN|WARNING|ERR|ERROR|FATAL|CRITICAL|FTL)\]?\s+(?<message>.*)$/i,
+  /^\[?(?<level>TRACE|VERBOSE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]?[:\s]\s*(?<message>.*)$/i,
+];
+
+function parseLogLine(line: string): Omit<LogSnapshotEntry, 'index'> {
+  const text = line.trim();
+  for (const pattern of LOG_LINE_PATTERNS) {
+    const match = pattern.exec(text);
+    if (!match?.groups) continue;
+    const message = (match.groups.message ?? '').trim();
+    return {
+      time: normalizeLogTime(match.groups.time ?? null),
+      level: normalizeLogLevel(match.groups.level),
+      source: null,
+      message: message || text,
+      raw: text,
+    };
+  }
+  return { time: null, level: null, source: null, message: text, raw: text };
+}
+
+function extractLogArray(parsed: unknown): unknown[] | null {
+  if (Array.isArray(parsed)) return parsed;
+  if (!parsed || typeof parsed !== 'object') return null;
+  const record = parsed as Record<string, unknown>;
+  for (const key of ['Logs', 'logs', 'LogEntries', 'logEntries', 'Entries', 'entries', 'Items', 'items', 'Records', 'records', 'Data', 'data']) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+  }
+  for (const key of ['Logs', 'logs', 'LogEntries', 'logEntries', 'Content', 'content']) {
+    if (typeof record[key] === 'string' && (record[key] as string).trim()) {
+      return (record[key] as string).split(/\r?\n/);
+    }
+  }
+  return null;
+}
+
+/**
+ * 把客户端回传的 Logs 载荷解析成结构化日志条目。
+ * 兼容：JSON 数组、{ Logs/Entries/Items/...: [...] }、多行文本（含 [时间] [级别] 消息 等常见格式）。
+ * 无法解析时退化为单条原文，保证不抛异常。
+ */
+export function parseLogSnapshot(payload: unknown): LogSnapshotEntry[] {
+  let source: unknown = payload;
+  if (typeof payload === 'string') {
+    const text = payload.trim();
+    if (!text) return [];
+    try {
+      source = JSON.parse(text);
+    } catch {
+      source = text;
+    }
+  }
+  if (typeof source === 'number' || typeof source === 'boolean' || source === null || source === undefined) {
+    return source === null || source === undefined ? [] : [{ index: 1, time: null, level: null, source: null, message: String(source), raw: String(source) }];
+  }
+
+  const list = extractLogArray(source);
+  const items: unknown[] = list ?? (typeof source === 'string' ? source.split(/\r?\n/) : [source]);
+  const entries: LogSnapshotEntry[] = [];
+  for (const item of items) {
+    if (item === null || item === undefined) continue;
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (!trimmed) continue;
+      let entry: Omit<LogSnapshotEntry, 'index'>;
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          const obj = JSON.parse(trimmed) as Record<string, unknown>;
+          entry = objectToLogEntry(obj, trimmed);
+        } catch {
+          entry = parseLogLine(trimmed);
+        }
+      } else {
+        entry = parseLogLine(trimmed);
+      }
+      entries.push({ index: entries.length + 1, ...entry });
+      continue;
+    }
+    if (typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const raw = JSON.stringify(item);
+      entries.push({ index: entries.length + 1, ...objectToLogEntry(obj, raw) });
+    }
+  }
+  return entries;
+}
+
+function objectToLogEntry(obj: Record<string, unknown>, raw: string): Omit<LogSnapshotEntry, 'index'> {
+  const message =
+    pickLogField(obj, ['Message', 'message', 'RenderedMessage', 'renderedMessage', 'Content', 'content', 'Text', 'text', 'Msg', 'msg', 'Body', 'body']) ?? raw;
+  return {
+    time: normalizeLogTime(pickLogField(obj, ['Time', 'time', 'Timestamp', 'timestamp', 'DateTime', 'dateTime', 'Date', 'date', 'TimestampUtc', 'timestampUtc'])),
+    level: normalizeLogLevel(pickLogField(obj, ['Level', 'level', 'LogLevel', 'logLevel', 'Severity', 'severity', 'Type', 'type'])),
+    source: pickLogField(obj, ['Source', 'source', 'Category', 'category', 'Logger', 'logger', 'Module', 'module']),
+    message,
+    raw,
+  };
+}
+
+export function summarizeLogEntries(entries: LogSnapshotEntry[]): LogSnapshotSummary {
+  const byLevel: Record<string, number> = {};
+  for (const entry of entries) {
+    const key = entry.level ?? 'unknown';
+    byLevel[key] = (byLevel[key] ?? 0) + 1;
+  }
+  return { total: entries.length, byLevel };
+}
+
+/* ---- 两步验证（TOTP） ---- */
+
+export interface TotpSetupDto {
+  /** Base32 Secret，可手动输入到身份验证器 */
+  secret: string;
+  /** otpauth:// 配置链接，可生成二维码或直接粘贴 */
+  otpauthUri: string;
+}
+
+export interface TotpEnableResultDto {
+  /** 一次性恢复码（仅本次返回，请妥善保存） */
+  recoveryCodes: string[];
+}
+
+/* ---- 成员邀请 ---- */
+
+export type InvitationStatus = 'active' | 'used' | 'expired';
+
+export interface InvitationDto {
+  id: number;
+  token: string;
+  role: UserRole;
+  note: string;
+  status: InvitationStatus;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string | null;
+  usedAt: string | null;
+  usedByUsername: string | null;
+}
+
+export interface InvitationCreateRequest {
+  role: UserRole;
+  note?: string;
+  /** 有效小时数，默认 72，范围 1–720；不传用默认 */
+  expiresInHours?: number;
+}
+
+export interface InvitationInfoDto {
+  organizationName: string;
+  role: UserRole;
+  note: string;
+  expiresAt: string | null;
+  valid: boolean;
+  reason: string | null;
+}
+
+export interface RegisterRequest {
+  token: string;
+  username: string;
+  displayName?: string;
+  password: string;
+}
+
+/* ---- API Key ---- */
+
+export interface ApiKeyDto {
+  id: number;
+  name: string;
+  /** 明文前缀（例如 ak_1a2b3c），用于在列表里辨认 */
+  keyPrefix: string;
+  role: UserRole;
+  isActive: boolean;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ApiKeyCreateResultDto {
+  /** 完整 Key 明文（仅创建 / 轮换时返回一次） */
+  apiKey: string;
+  record: ApiKeyDto;
+}
+

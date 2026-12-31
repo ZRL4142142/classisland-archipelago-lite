@@ -4,6 +4,7 @@ import { useServerEvents } from './lib/events';
 import { AppShell } from './components/layout/AppShell';
 import { LoadingBlock } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
+import { RegisterPage } from './pages/RegisterPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { InstancesPage } from './pages/InstancesPage';
 import { GroupsPage } from './pages/GroupsPage';
@@ -32,6 +33,7 @@ export function App() {
     return (
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );

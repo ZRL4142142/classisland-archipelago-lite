@@ -24,6 +24,12 @@ export class UploadsController {
     return this.uploads.detail(id);
   }
 
+  /** 把日志类上传（ConfigTypes.Logs）解析成结构化的运行日志快照 */
+  @Get(':id/logs')
+  logs(@Param('id', ParseIntPipe) id: number) {
+    return this.uploads.getLogSnapshot(id);
+  }
+
   @Delete(':id')
   @Roles('admin', 'teacher')
   async remove(@Param('id', ParseIntPipe) id: number) {

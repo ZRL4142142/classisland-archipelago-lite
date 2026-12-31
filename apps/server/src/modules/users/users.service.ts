@@ -2,7 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
+import { createHash } from 'crypto';
 import { UserEntity } from '../../database/entities';
+import { normalizeRecoveryCode } from '../../common/totp';
 import type { UserDto, UserRole } from '@archipelago/shared';
 
 export interface CreateUserInput {
@@ -82,6 +84,59 @@ export class UsersService {
     return this.repo.count();
   }
 
+  /* ---------- 两步验证（TOTP） ---------- */
+
+  /** 写入待确认的 TOTP 密钥（尚未启用） */
+  async setTotpPending(id: number, secret: string): Promise<void> {
+    const user = await this.findById(id);
+    if (!user) throw new NotFoundException('用户不存在');
+    user.totpSecret = secret;
+    user.totpEnabled = false;
+    user.totpRecoveryCodes = null;
+    await this.repo.save(user);
+  }
+
+  /** 启用两步验证并保存恢复码哈希 */
+  async enableTotp(id: number, recoveryCodeHashes: string[]): Promise<void> {
+    const user = await this.findById(id);
+    if (!user) throw new NotFoundException('用户不存在');
+    user.totpEnabled = true;
+    user.totpRecoveryCodes = JSON.stringify(recoveryCodeHashes);
+    await this.repo.save(user);
+  }
+
+  /** 关闭两步验证并清空密钥与恢复码 */
+  async disableTotp(id: number): Promise<void> {
+    const user = await this.findById(id);
+    if (!user) throw new NotFoundException('用户不存在');
+    user.totpEnabled = false;
+    user.totpSecret = null;
+    user.totpRecoveryCodes = null;
+    await this.repo.save(user);
+  }
+
+  /** 消耗一枚恢复码：命中则移除该恢复码并返回 true */
+  async consumeRecoveryCode(user: UserEntity, code: string): Promise<boolean> {
+    if (!user.totpEnabled || !user.totpRecoveryCodes) return false;
+    const normalized = normalizeRecoveryCode(code);
+    if (!normalized) return false;
+    let hashes: string[];
+    try {
+      const parsed = JSON.parse(user.totpRecoveryCodes) as unknown;
+      if (!Array.isArray(parsed)) return false;
+      hashes = parsed.map((item) => String(item));
+    } catch {
+      return false;
+    }
+    const hash = createHash('sha256').update(normalized, 'utf8').digest('hex');
+    const index = hashes.indexOf(hash);
+    if (index === -1) return false;
+    hashes.splice(index, 1);
+    user.totpRecoveryCodes = hashes.length > 0 ? JSON.stringify(hashes) : null;
+    await this.repo.save(user);
+    return true;
+  }
+
   toDto(user: UserEntity): UserDto {
     return {
       id: user.id,
@@ -89,6 +144,7 @@ export class UsersService {
       displayName: user.displayName,
       role: user.role,
       isActive: user.isActive,
+      totpEnabled: Boolean(user.totpEnabled),
       createdAt: user.createdAt?.toISOString() ?? new Date().toISOString(),
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     };

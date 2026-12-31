@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { downloadJson, downloadText, formatDateTime, prettyJson } from '../lib/format';
 import { PageHeader } from '../components/layout/PageHeader';
+import { ApiKeysCard, TotpCard } from '../components/SecurityCards';
 import {
   Badge,
   Button,
@@ -344,6 +345,10 @@ export function SettingsPage() {
           </div>
         )}
       </Card>
+
+      <TotpCard />
+
+      <ApiKeysCard />
 
       <Card variant="elevated" padding="lg">
         <SectionTitle title="修改我的密码" description={user ? `当前账号：${user.username}` : undefined} />

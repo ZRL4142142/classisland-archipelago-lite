@@ -4,6 +4,8 @@ import { timingSafeEqual } from 'crypto';
 import type { UserRole } from '@archipelago/shared';
 import { SettingsService } from '../settings/settings.service';
 import { UsersService } from '../users/users.service';
+import { ApiKeysService } from '../api-keys/api-keys.service';
+import { isApiKey } from '../api-keys/api-key.util';
 import type { McpIdentity } from './mcp-tools.service';
 
 /**
@@ -17,6 +19,7 @@ export class McpAuthService {
     private readonly settings: SettingsService,
     private readonly jwt: JwtService,
     private readonly users: UsersService,
+    private readonly apiKeys: ApiKeysService,
   ) {}
 
   async resolve(request: { headers?: Record<string, unknown> }): Promise<McpIdentity | null> {
@@ -25,6 +28,12 @@ export class McpAuthService {
     const apiKeyHeader = String(headers['x-api-key'] ?? '');
     const token = authorization.toLowerCase().startsWith('bearer ') ? authorization.slice(7).trim() : apiKeyHeader.trim();
     if (!token) return null;
+
+    if (isApiKey(token)) {
+      const key = await this.apiKeys.authenticate(token);
+      if (!key) return null;
+      return { name: key.name, role: key.role, via: 'api-key' };
+    }
 
     const expected = await this.settings.getMcpApiKey();
     if (this.safeEqual(token, expected)) {

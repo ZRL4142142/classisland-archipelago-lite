@@ -15,3 +15,5 @@ export * from './audit-log.entity';
 export * from './config-upload.entity';
 export * from './app-setting.entity';
 export * from './operation-log.entity';
+export * from './invitation.entity';
+export * from './api-key.entity';

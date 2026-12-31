@@ -1,7 +1,15 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { CONFIG_TYPE_LABELS, type ConfigUploadDto, type Paginated } from '@archipelago/shared';
+import {
+  CONFIG_TYPE_LABELS,
+  CONFIG_TYPE_LOGS,
+  parseLogSnapshot,
+  summarizeLogEntries,
+  type ConfigUploadDto,
+  type LogSnapshotDto,
+  type Paginated,
+} from '@archipelago/shared';
 import { ConfigUploadEntity } from '../../database/entities';
 
 export interface CreateUploadInput {
@@ -58,6 +66,36 @@ export class UploadsService {
 
   async count(): Promise<number> {
     return this.repo.count();
+  }
+
+  /** 把某条日志类上传解析成结构化运行日志快照 */
+  async getLogSnapshot(id: number): Promise<LogSnapshotDto> {
+    const entity = await this.repo.findOne({ where: { id } });
+    if (!entity) throw new NotFoundException('上传记录不存在');
+    return this.toLogSnapshot(entity);
+  }
+
+  /** 某实例最新一份日志快照（ConfigUpload 类型 5 = Logs）；没有则返回 null */
+  async latestLogSnapshot(instanceId: number): Promise<LogSnapshotDto | null> {
+    const entity = await this.repo.findOne({
+      where: { instanceId, configType: CONFIG_TYPE_LOGS },
+      order: { id: 'DESC' },
+    });
+    return entity ? this.toLogSnapshot(entity) : null;
+  }
+
+  private toLogSnapshot(entity: ConfigUploadEntity): LogSnapshotDto {
+    const entries = parseLogSnapshot(entity.payload);
+    return {
+      uploadId: entity.id,
+      instanceId: entity.instanceId,
+      instanceName: entity.instanceName,
+      cuid: entity.cuid,
+      requestGuid: entity.requestGuid,
+      createdAt: entity.createdAt.toISOString(),
+      summary: summarizeLogEntries(entries),
+      entries,
+    };
   }
 
   private toDto(entity: ConfigUploadEntity): ConfigUploadDto {

@@ -41,7 +41,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/commands', label: '命令', icon: <Send className="size-5" /> },
   { to: '/audits', label: '审计', icon: <ScrollText className="size-5" /> },
   { to: '/uploads', label: '上传', icon: <Upload className="size-5" /> },
-  { to: '/users', label: '用户', icon: <UserCog className="size-5" />, roles: ['admin'] },
+  { to: '/users', label: '成员', icon: <UserCog className="size-5" />, roles: ['admin'] },
   { to: '/settings', label: '设置', icon: <Settings className="size-5" /> },
 ];
 

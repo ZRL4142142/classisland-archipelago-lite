@@ -19,6 +19,8 @@ import {
   InstanceGroupEntity,
   InstanceVersionEntity,
   OperationLogEntity,
+  InvitationEntity,
+  ApiKeyEntity,
   SubjectEntity,
   TimeLayoutEntity,
   TimeLayoutItemEntity,
@@ -44,6 +46,8 @@ import { ManagementFilesModule } from './modules/management-files/management-fil
 import { McpModule } from './modules/mcp/mcp.module';
 import { OperationLogsModule } from './modules/operation-logs/operation-logs.module';
 import { GatewayModule } from './modules/gateway/gateway.module';
+import { ApiKeysModule } from './modules/api-keys/api-keys.module';
+import { InvitationsModule } from './modules/invitations/invitations.module';
 import { GrpcModule } from './modules/grpc/grpc.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -58,6 +62,8 @@ const ENTITIES = [
   TimeLayoutEntity,
   TimeLayoutItemEntity,
   OperationLogEntity,
+  InvitationEntity,
+  ApiKeyEntity,
   ClassPlanEntity,
   ClassPlanClassEntity,
   DistributionSetEntity,
@@ -114,6 +120,8 @@ const ENTITIES = [
     ManagementFilesModule,
     McpModule,
     OperationLogsModule,
+    ApiKeysModule,
+    InvitationsModule,
     GatewayModule,
     GrpcModule,
     SeedModule,

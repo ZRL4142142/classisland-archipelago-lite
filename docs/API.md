@@ -1,7 +1,7 @@
 # Archipelago 群岛集控 · API 契约
 
 所有接口以 `/api/v1` 为前缀，JSON 编码，时间为 ISO 字符串。
-除「客户端接口」外，其余接口需要 `Authorization: Bearer <accessToken>`。
+除「客户端接口」与公开的登录 / 注册 / 邀请信息接口外，其余接口需要 `Authorization: Bearer <accessToken>`；也可以使用 `Authorization: Bearer ak_...`（API Key，角色由 Key 决定）。
 
 类型定义全部位于 `packages/shared/src/index.ts`（`@archipelago/shared`），前端直接引用，不要重复定义。
 
@@ -9,9 +9,14 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/auth/login` | body `{ username, password }` → `LoginResponse` |
-| GET | `/auth/me` | → `UserDto` |
+| POST | `/auth/login` | body `{ username, password, totpCode?, recoveryCode? }` → `LoginResponse`；账号启用两步验证且未带验证码时返回 `{ twoFactorRequired: true }`（HTTP 200） |
+| GET | `/auth/me` | → `UserDto`（含 `totpEnabled`） |
 | POST | `/auth/password` | body `{ oldPassword, newPassword }` → 204 |
+| GET | `/auth/invitations/:token` | 公开：校验邀请链接 → `InvitationInfoDto`（组织名称、角色、是否有效与原因） |
+| POST | `/auth/register` | 公开：body `{ token, username, displayName?, password }` → 自动登录的 `LoginResponse` |
+| POST | `/auth/totp/setup` | 生成待确认的 TOTP 密钥 → `{ secret, otpauthUri }` |
+| POST | `/auth/totp/enable` | body `{ code }` → 启用并返回一次性恢复码 `{ recoveryCodes }` |
+| POST | `/auth/totp/disable` | body `{ password }` → 204 停用并清空密钥与恢复码 |
 
 角色：`admin`（全部权限）、`teacher`（只读 + 档案/分发/命令）、`viewer`（只读）。
 权限不足返回 403；未登录返回 401。
@@ -95,6 +100,7 @@
 | GET | `/audits` | 查询 `instanceId`、`event`、`page`、`pageSize` → `Paginated<AuditLogDto>` |
 | GET | `/uploads` | 查询 `instanceId`、`configType`、`page`、`pageSize` → `Paginated<ConfigUploadDto>` |
 | GET | `/uploads/:id` | → `ConfigUploadDto`（含解析后的 JSON） |
+| GET | `/uploads/:id/logs` | 把 Logs 类型上传解析成结构化运行日志快照 → `LogSnapshotDto`（`summary` + `entries[{ index, time, level, source, message, raw }]`） |
 | DELETE | `/uploads/:id` | 204 |
 
 ## 9. 用户
@@ -105,6 +111,23 @@
 | POST | `/users` | body `{ username, displayName?, password, role }` |
 | PATCH | `/users/:id` | body `{ displayName?, role?, isActive?, password? }` |
 | DELETE | `/users/:id` | 204（不能删除自己） |
+
+### 成员邀请（仅 admin）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/invitations` | → `InvitationDto[]`（含 `status: active / used / expired`） |
+| POST | `/invitations` | body `{ role, note?, expiresInHours? }`（默认 72 小时，1–720）→ `InvitationDto` |
+| DELETE | `/invitations/:id` | 撤销未使用的邀请 → `{ success: true }` |
+
+### API Key（仅 admin）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api-keys` | → `ApiKeyDto[]`（只含前缀，不含明文） |
+| POST | `/api-keys` | body `{ name, role, expiresInDays? }` → `{ apiKey, record }`（完整明文只返回这一次） |
+| POST | `/api-keys/:id/rotate` | 轮换密钥 → `{ apiKey, record }`（旧密钥立即失效） |
+| DELETE | `/api-keys/:id` | 停用 → `ApiKeyDto`（记录保留便于追溯） |
 
 ## 10. 设置
 
@@ -168,7 +191,13 @@
 
 工具清单、参数与权限说明见 [docs/MCP.md](MCP.md)。访问令牌保存在 `app_settings` 的 `mcp.apiKey` 中，等效管理员；使用登录 JWT 时按用户角色限制写工具（viewer 只能调用只读工具）。
 
-## 15. 错误格式
+## 15. 两步验证、成员邀请与 API Key
+
+- **两步验证**：`POST /auth/totp/setup` → 返回 Base32 密钥与 `otpauth://` 链接；`POST /auth/totp/enable` 校验 6 位动态口令后启用并返回 10 枚恢复码（仅显示一次，服务端只存 SHA-256 哈希）；停用需输入密码。登录时先提交用户名密码，返回 `{ twoFactorRequired: true }` 后带 `totpCode` 或 `recoveryCode` 再提交一次；恢复码使用一次即作废。
+- **成员邀请**：邀请 token 随机 24 字节、仅可使用一次，可设置 1–720 小时有效期；公开接口 `GET /auth/invitations/:token` 与 `POST /auth/register` 完成自助注册，注册成功即自动登录。
+- **API Key**：格式 `ak_` + 48 位十六进制；服务端只保存 SHA-256 哈希与前 10 位前缀；支持角色、过期时间、轮换与停用。请求头 `Authorization: Bearer ak_...`（REST 与 MCP 通用；MCP 也支持 `X-Api-Key`）。创建 / 轮换 / 停用都会写入 `operation_logs`。
+
+## 16. 错误格式
 
 ```json
 { "statusCode": 400, "message": "可读的中文错误信息", "error": "Bad Request" }

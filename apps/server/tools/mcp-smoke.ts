@@ -92,7 +92,7 @@ async function main(): Promise<void> {
     const server = parsed.mcpServers['classisland-archipelago'];
     return server.url === mcpInfo.url && server.headers.Authorization === `Bearer ${mcpInfo.apiKey}`;
   })());
-  check('暴露 18 个工具', Array.isArray(mcpInfo.tools) && mcpInfo.tools.length === 18, `got ${mcpInfo.tools?.length}`);
+  check('暴露 19 个工具', Array.isArray(mcpInfo.tools) && mcpInfo.tools.length === 19, `got ${mcpInfo.tools?.length}`);
 
   /* 2. 未带令牌时被拒绝 */
   const unauth = await fetch(MCP_URL, {
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   /* 3. 使用 API Key 连接 */
   const client = await connect(mcpInfo.apiKey);
   const listed = await client.listTools();
-  check('listTools 返回 18 个工具', listed.tools.length === 18, `got ${listed.tools.length}`);
+  check('listTools 返回 19 个工具', listed.tools.length === 19, `got ${listed.tools.length}`);
   const names = listed.tools.map(tool => tool.name).sort();
   const expected = [...mcpInfo.tools].sort();
   check('工具名与设置页一致', JSON.stringify(names) === JSON.stringify(expected), names.join(','));
@@ -216,6 +216,15 @@ async function main(): Promise<void> {
     console.log('  - 跳过 get_upload（当前没有上传记录）');
   }
 
+  /* 7.0 运行日志快照工具 */
+  const someInstances = await callJson(client, 'list_instances', { pageSize: 1 });
+  if (someInstances.data?.items?.length > 0) {
+    const logSnap = await callJson(client, 'get_instance_logs', { instanceId: someInstances.data.items[0].id });
+    check('get_instance_logs 可调用（找到日志或给出提示）', !logSnap.isError && (logSnap.data?.found === false || typeof logSnap.data?.totalEntries === 'number'), logSnap.text.slice(0, 160));
+  } else {
+    console.log('  - 跳过 get_instance_logs（当前没有实例）');
+  }
+
   /* 7.1 场景化巡检与操作审计 */
   const inspection = await callJson(client, 'pre_exam_inspection', {});
   check('pre_exam_inspection 返回巡检报告', !inspection.isError && Array.isArray(inspection.data?.suggestions) && typeof inspection.data?.totals?.offlineCount === 'number', inspection.text.slice(0, 160));
@@ -262,7 +271,7 @@ async function main(): Promise<void> {
     });
     await stdioClient.connect(transport);
     const stdioTools = await stdioClient.listTools();
-    check('stdio 桥接返回同样的 18 个工具', stdioTools.tools.length === 18, `got ${stdioTools.tools.length}`);
+    check('stdio 桥接返回同样的 19 个工具', stdioTools.tools.length === 19, `got ${stdioTools.tools.length}`);
     const stdioGroups = await callJson(stdioClient, 'list_groups');
     check('stdio 桥接可调用工具', !stdioGroups.isError && Array.isArray(stdioGroups.data));
     await stdioClient.close();

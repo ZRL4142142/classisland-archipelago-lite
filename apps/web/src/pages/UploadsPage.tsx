@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Trash2, Upload } from 'lucide-react';
-import { CONFIG_TYPE_LABELS, type ConfigUploadDto } from '@archipelago/shared';
+import { CONFIG_TYPE_LABELS, CONFIG_TYPE_LOGS, type ConfigUploadDto } from '@archipelago/shared';
+import { LogSnapshotView } from '../components/LogSnapshotView';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { downloadJson, formatDateTime, prettyJson } from '../lib/format';
@@ -179,10 +180,17 @@ export function UploadsPage() {
                 { label: '上传时间', value: formatDateTime(current.createdAt) },
               ]}
             />
-            <div>
-              <h3 className="mb-2 text-title-medium text-on-surface">{current.parsed ? '解析结果' : '原始载荷'}</h3>
-              <CodeBlock content={current.parsed ? prettyJson(current.parsed) : current.payload || '（空）'} maxHeight="60vh" />
-            </div>
+            {current.configType === CONFIG_TYPE_LOGS ? (
+              <div>
+                <h3 className="mb-2 text-title-medium text-on-surface">运行日志快照</h3>
+                <LogSnapshotView uploadId={current.id} />
+              </div>
+            ) : (
+              <div>
+                <h3 className="mb-2 text-title-medium text-on-surface">{current.parsed ? '解析结果' : '原始载荷'}</h3>
+                <CodeBlock content={current.parsed ? prettyJson(current.parsed) : current.payload || '（空）'} maxHeight="60vh" />
+              </div>
+            )}
           </div>
         )}
       </SideSheet>

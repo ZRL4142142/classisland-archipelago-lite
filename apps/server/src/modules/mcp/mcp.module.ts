@@ -9,6 +9,7 @@ import { AuditsModule } from '../audits/audits.module';
 import { UploadsModule } from '../uploads/uploads.module';
 import { UsersModule } from '../users/users.module';
 import { OperationLogsModule } from '../operation-logs/operation-logs.module';
+import { ApiKeysModule } from '../api-keys/api-keys.module';
 import { McpController } from './mcp.controller';
 import { McpSettingsController } from './mcp-settings.controller';
 import { McpAuthService } from './mcp-auth.service';
@@ -27,6 +28,7 @@ import { McpConfirmService } from './mcp-confirm.service';
     UploadsModule,
     UsersModule,
     OperationLogsModule,
+    ApiKeysModule,
   ],
   controllers: [McpController, McpSettingsController],
   providers: [McpAuthService, McpToolsService, McpConfirmService],

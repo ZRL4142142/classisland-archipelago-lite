@@ -1,6 +1,6 @@
 # MCP 服务器（面向 AI 的控制台接入）
 
-集控平台内置一个 **Model Context Protocol (MCP) 服务器**，让 AI 客户端（MCode、Claude Desktop、Cursor 等）可以直接查询终端状态、下发通知与命令、读写每台实例的集控文件、查看审计与上传记录。
+集控平台内置一个 **Model Context Protocol (MCP) 服务器**，让 AI 客户端（MCode、Claude Desktop、Cursor 等）可以直接查询终端状态、下发通知与命令、读写每台实例的集控文件、查看审计与上传记录，以及读取客户端回传的运行日志快照。
 
 实现基于官方 [`@modelcontextprotocol/sdk`](https://www.npmjs.com/package/@modelcontextprotocol/sdk) 1.x，不依赖任何第三方网关。
 
@@ -13,9 +13,10 @@
 | 响应 | `enableJsonResponse: true`，即 JSON 响应（不升级 SSE） |
 | 认证 | `Authorization: Bearer <MCP 访问令牌>`（也支持 `X-Api-Key`），或登录 JWT |
 
-### 两种令牌
+### 三种令牌
 
 - **MCP 访问令牌**（`cimcp_` 开头）：在「设置 → MCP 接入」中查看、复制与重新生成，保存在服务端 `app_settings`（键 `mcp.apiKey`）。它等效于管理员，适合长期配置在 AI 客户端里。
+- **API Key**（`ak_` 开头）：在「设置 → API Key」中创建、轮换与停用；服务端只保存 SHA-256 哈希，可按角色（`admin` / `teacher` / `viewer`）授权并设置过期时间。同一把 Key 既能调 REST API，也能调 MCP 端点；停用或过期后立即 401。
 - **登录 JWT**：`POST /api/v1/auth/login` 得到的 `accessToken`。按用户角色授权：`admin` / `teacher` 可调用全部工具，`viewer` 只能调用只读工具（写工具返回「权限不足」错误）。
 
 > 无令牌或令牌错误返回 HTTP 401；令牌在请求头中传递，不会出现在 URL 里。
@@ -58,7 +59,7 @@ Streamable HTTP 客户端（推荐）：
 MCP_URL=http://localhost:21196/api/v1/mcp MCP_TOKEN=cimcp_xxx npx tsx apps/server/tools/mcp-stdio.ts
 ```
 
-## 工具清单（18 个）
+## 工具清单（19 个）
 
 ### 只读工具
 
@@ -75,6 +76,7 @@ MCP_URL=http://localhost:21196/api/v1/mcp MCP_TOKEN=cimcp_xxx npx tsx apps/serve
 | `list_audits` | `instanceId?` `event?` `page?` `pageSize?` | 客户端审计事件 |
 | `list_uploads` | `instanceId?` `configType?` `page?` `pageSize?` | 客户端 ConfigUpload 记录（元信息） |
 | `get_upload` | `id` | 单条上传的完整解析内容 |
+| `get_instance_logs` | `instanceId` `uploadId?` `level?` `offset?` `limit?` | **运行日志快照**：把客户端回传的 Logs 解析成结构化条目（时间 / 级别 / 来源 / 消息），默认取该实例最新一份，可按级别过滤与分页（纯只读） |
 | `pre_exam_inspection` | `staleHours?` `commandLookback?` | **考前巡检**：离线/失联终端、近 24h 命令失败明细、崩溃审计与处置建议（纯只读） |
 | `list_operation_logs` | `action?` `actor?` `outcome?` `page?` `pageSize?` | 控制面操作审计（谁发起了哪些写操作、待确认/被拒/成功/失败） |
 
@@ -158,8 +160,8 @@ npx tsx tools/mcp-smoke.ts --with-stdio   # 额外验证 stdio 桥接
 | --- | --- |
 | `apps/server/src/modules/mcp/mcp.module.ts` | 模块装配 |
 | `apps/server/src/modules/mcp/mcp.controller.ts` | `POST /api/v1/mcp`：认证 + 每次请求创建 `McpServer` 与 `StreamableHTTPServerTransport` |
-| `apps/server/src/modules/mcp/mcp-tools.service.ts` | 18 个工具定义、参数校验（zod）、角色限制、二次确认与操作审计 |
-| `apps/server/src/modules/mcp/mcp-auth.service.ts` | MCP 访问令牌 / JWT 解析 |
+| `apps/server/src/modules/mcp/mcp-tools.service.ts` | 19 个工具定义、参数校验（zod）、角色限制与错误包装 |
+| `apps/server/src/modules/mcp/mcp-auth.service.ts` | MCP 访问令牌 / API Key（`ak_`）/ JWT 解析 |
 | `apps/server/src/modules/mcp/mcp-settings.controller.ts` | `GET /settings/mcp`、`POST /settings/mcp/regenerate`（仅管理员） |
 | `apps/server/tools/mcp-stdio.ts` | stdio ↔ Streamable HTTP 桥接 |
 | `apps/server/tools/mcp-smoke.ts` | 端到端冒烟测试 |

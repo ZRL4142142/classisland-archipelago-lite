@@ -59,6 +59,7 @@ export const MCP_TOOL_NAMES = [
   'list_audits',
   'list_uploads',
   'get_upload',
+  'get_instance_logs',
   'pre_exam_inspection',
   'list_operation_logs',
 ] as const;
@@ -90,10 +91,10 @@ export class McpToolsService {
   /** 为单次会话构建一个注册好全部工具的 MCP Server */
   buildServer(identity: McpIdentity): McpServer {
     const server = new McpServer(
-      { name: 'classisland-archipelago', version: '1.0.0' },
+      { name: 'classisland-archipelago', version: '1.2.0' },
       {
         instructions:
-          '这是 ClassIsland 课堂多媒体屏集控平台的 MCP 服务器。可以用它查看终端在线状态、下发通知/命令、读写每台实例的集控文件（策略、凭据、默认设置、组件、课表、时间表、科目），以及查询审计与上传记录。' +
+          '这是 ClassIsland 课堂多媒体屏集控平台的 MCP 服务器。可以用它查看终端在线状态、下发通知/命令、读写每台实例的集控文件（策略、凭据、默认设置、组件、课表、时间表、科目），查询审计与上传记录，以及读取客户端回传的运行日志快照。' +
           '修改类操作（发送通知、下发命令、覆盖或还原集控文件）需要 admin 或 teacher 角色。',
       },
     );
@@ -466,6 +467,46 @@ export class McpToolsService {
       },
     );
 
+    register(
+      'get_instance_logs',
+      '读取实例的运行日志快照：客户端通过 ConfigUpload 回传的 Logs 记录被解析成结构化条目（时间 / 级别 / 来源 / 消息）。默认取该实例最新一份日志快照，可用 uploadId 指定历史快照，支持按级别过滤与 offset/limit 分页。纯只读，不会下发命令。',
+      {
+        instanceId: z.number().int().describe('实例 ID（可用 list_instances 获取）'),
+        uploadId: z.number().int().optional().describe('指定某条日志上传记录的 ID；不传则读取该实例最新一份运行日志快照'),
+        level: z.string().optional().describe('只返回该级别（如 error / warn / info；大小写不敏感）'),
+        offset: z.number().int().min(0).optional().describe('跳过前多少条，默认 0'),
+        limit: z.number().int().min(1).max(1000).optional().describe('最多返回多少条，默认 200，最大 1000'),
+      },
+      async args => {
+        const snapshot = args.uploadId ? await this.uploads.getLogSnapshot(args.uploadId) : await this.uploads.latestLogSnapshot(args.instanceId);
+        if (!snapshot) {
+          return {
+            found: false,
+            instanceId: args.instanceId,
+            message: '该实例还没有运行日志快照：先向实例下发 getClientConfig 命令（configType=5 即 Logs），等客户端通过 ConfigUpload 回传后再查询。',
+          };
+        }
+        const levelFilter = args.level?.trim().toLowerCase();
+        const matched = levelFilter ? snapshot.entries.filter(entry => (entry.level ?? '').toLowerCase() === levelFilter) : snapshot.entries;
+        const offset = Math.max(0, args.offset ?? 0);
+        const limit = Math.min(args.limit ?? 200, 1000);
+        return {
+          found: true,
+          uploadId: snapshot.uploadId,
+          instanceId: snapshot.instanceId,
+          instanceName: snapshot.instanceName,
+          createdAt: snapshot.createdAt,
+          totalEntries: snapshot.summary.total,
+          summary: snapshot.summary,
+          matchedEntries: matched.length,
+          offset,
+          limit,
+          entries: matched.slice(offset, offset + limit),
+          hint: '日志很长时可用 level 过滤，或用 offset = matchedEntries - limit 取最后 limit 条（最新日志通常在末尾）。',
+        };
+      },
+    );
+
     /* ---------- 场景化工作流与操作审计 ---------- */
 
     register(
@@ -565,7 +606,8 @@ export class McpToolsService {
   }
 
   private createdBy(identity: McpIdentity): string {
-    return `mcp:${identity.via === 'api-key' ? 'api-key' : identity.name}`;
+    if (identity.via !== 'api-key') return `mcp:${identity.name}`;
+    return identity.name === 'mcp-api-key' ? 'mcp:api-key' : `mcp:api-key:${identity.name}`;
   }
 
   private compactCommand(dto: CommandDto) {

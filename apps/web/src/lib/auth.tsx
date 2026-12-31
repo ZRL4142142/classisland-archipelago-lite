@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { UserDto } from '@archipelago/shared';
+import { isLoginChallenge, type UserDto } from '@archipelago/shared';
 import { api, getToken, setToken } from './api';
 
 interface AuthContextValue {
   user: UserDto | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  /** 返回 'ok' 表示登录完成；'two-factor' 表示需要提交动态口令 / 恢复码 */
+  login: (username: string, password: string, extra?: { totpCode?: string; recoveryCode?: string }) => Promise<'ok' | 'two-factor'>;
   logout: () => void;
   refresh: () => Promise<void>;
   can: (roles: Array<UserDto['role']>) => boolean;
@@ -40,11 +41,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('archipelago:unauthorized', onUnauthorized);
   }, [refresh]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const result = await api.auth.login(username, password);
-    setToken(result.accessToken);
-    setUser(result.user);
-  }, []);
+  const login = useCallback(
+    async (username: string, password: string, extra?: { totpCode?: string; recoveryCode?: string }): Promise<'ok' | 'two-factor'> => {
+      const result = await api.auth.login(username, password, extra);
+      if (isLoginChallenge(result)) return 'two-factor';
+      setToken(result.accessToken);
+      setUser(result.user);
+      return 'ok';
+    },
+    [],
+  );
 
   const logout = useCallback(() => {
     setToken(null);

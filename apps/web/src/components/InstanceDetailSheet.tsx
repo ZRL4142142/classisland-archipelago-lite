@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Send, Trash2, Pencil, RefreshCw } from 'lucide-react';
+import { Send, Trash2, Pencil, RefreshCw, ScrollText } from 'lucide-react';
 import type { GroupDto } from '@archipelago/shared';
 import { api } from '../lib/api';
 import { formatDateTime, formatRelative, prettyJson } from '../lib/format';
@@ -41,6 +41,7 @@ export function InstanceDetailSheet({
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', note: '', clientId: '', groupId: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pullingLogs, setPullingLogs] = useState(false);
 
   const detail = useQuery({
     queryKey: ['instance', instanceId],
@@ -104,6 +105,25 @@ export function InstanceDetailSheet({
     }
   };
 
+  const pullLogs = async () => {
+    if (!instance) return;
+    setPullingLogs(true);
+    try {
+      const command = await api.instances.sendCommand(instance.id, { type: 'getClientConfig', payload: { configType: 5 }, note: '拉取运行日志快照' });
+      show(
+        command.delivered > 0 ? '已下发：客户端回传后可在「客户端上传」中查看日志快照' : '客户端当前离线，命令已记为离线',
+        command.delivered > 0 ? 'success' : 'info',
+      );
+      void queryClient.invalidateQueries({ queryKey: ['commands'] });
+      void queryClient.invalidateQueries({ queryKey: ['instance-uploads', instanceId] });
+      void queryClient.invalidateQueries({ queryKey: ['uploads'] });
+    } catch (error) {
+      show(error instanceof Error ? error.message : '下发失败', 'error');
+    } finally {
+      setPullingLogs(false);
+    }
+  };
+
   return (
     <SideSheet
       open={instanceId !== null}
@@ -122,6 +142,11 @@ export function InstanceDetailSheet({
             {canWrite ? (
               <Button variant="text" className="text-error" icon={<Trash2 className="size-4" />} onClick={() => setConfirmDelete(true)}>
                 删除
+              </Button>
+            ) : null}
+            {canWrite ? (
+              <Button variant="tonal" icon={<ScrollText className="size-4" />} loading={pullingLogs} onClick={pullLogs}>
+                拉取运行日志
               </Button>
             ) : null}
             {canWrite ? (
