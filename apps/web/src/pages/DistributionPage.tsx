@@ -330,9 +330,6 @@ export function DistributionPage() {
                 <p className="mt-1.5 text-label-small text-on-surface-variant">{meta.hint}</p>
               </div>
             ) : null}
-            {kind === 'defaultSettings' ? (
-              <TextArea label="备注" rows={2} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} hint="这里可以补充说明该默认设置适用的班级或场景" />
-            ) : null}
           </div>
         ) : null}
       </Dialog>

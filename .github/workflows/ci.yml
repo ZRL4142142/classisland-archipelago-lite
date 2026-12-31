@@ -30,3 +30,6 @@ jobs:
 
       - name: 单元测试
         run: npm test
+
+      - name: Excel 导入冒烟（服务级，不依赖数据库）
+        run: cd apps/server && npx tsx tools/excel-smoke.ts

@@ -7,11 +7,20 @@ import { ApiKeysService } from '../../modules/api-keys/api-keys.service';
 import { isApiKey } from '../../modules/api-keys/api-key.util';
 import type { UserEntity } from '../../database/entities';
 
+/** 仅 SSE 事件流允许用 ?token= 传令牌（EventSource 无法自定义请求头） */
+function allowsQueryToken(request: any): boolean {
+  const url = String(request?.originalUrl ?? request?.url ?? '');
+  const path = (request?.path ?? url.split('?')[0] ?? '').toString();
+  return /\/api\/v1\/events$/.test(path) || /^\/events$/.test(path) || /\/events\?/.test(url);
+}
+
 export function extractToken(request: any): string | null {
   const header: string | undefined = request?.headers?.authorization;
   if (header && header.startsWith('Bearer ')) return header.slice(7).trim();
-  const queryToken = request?.query?.token;
-  if (typeof queryToken === 'string' && queryToken.length > 0) return queryToken;
+  if (allowsQueryToken(request)) {
+    const queryToken = request?.query?.token;
+    if (typeof queryToken === 'string' && queryToken.length > 0) return queryToken;
+  }
   return null;
 }
 

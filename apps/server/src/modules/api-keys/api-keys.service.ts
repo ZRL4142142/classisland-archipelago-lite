@@ -68,6 +68,8 @@ export class ApiKeysService {
     entity.keyPrefix = generated.keyPrefix;
     entity.keyHash = generated.keyHash;
     entity.isActive = true;
+    // 轮换即重新签发：原 Key 若已过期则清除过期时间，避免换发出一把「出生即过期」的死 Key
+    if (entity.expiresAt && entity.expiresAt.getTime() <= Date.now()) entity.expiresAt = null;
     const saved = await this.repo.save(entity);
     await this.operationLogs.record({
       actor: actor || 'system',

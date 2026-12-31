@@ -3,12 +3,13 @@ import type { ServerDuplexStream, ServerUnaryCall, sendUnaryData } from '@grpc/g
 import { randomUUID } from 'crypto';
 import { Retcode, CommandTypes, MSP_METADATA, AuditEvents } from '@archipelago/shared';
 import { SettingsService } from '../settings/settings.service';
-import { SessionRegistry } from '../session/session-registry.service';
+import { SessionRegistry, type ClientSession } from '../session/session-registry.service';
 import { InstancesService } from '../instances/instances.service';
 import { AuditsService } from '../audits/audits.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { EventsService } from '../../common/events/events.service';
 import { AppConfigService } from '../../config/app-config.service';
+import { normalizeMac, validateHandshakeMac, validateProtocolMeta } from '../../common/grpc-auth.util';
 import { AUDIT_EVENT_MESSAGES, MESSAGE, decodeMessage, encodeMessage } from './proto';
 
 type UnaryCall = ServerUnaryCall<any, any>;
@@ -38,15 +39,39 @@ export class GrpcHandlersService {
     private readonly config: AppConfigService,
   ) {}
 
+  /** 校验协议名与协议版本 metadata；通过返回 null */
+  private protocolError(call: any): string | null {
+    return validateProtocolMeta(
+      meta(call, MSP_METADATA.protocolName),
+      meta(call, MSP_METADATA.protocolVersion),
+      this.config.protocolName,
+      this.config.protocolVersion,
+    );
+  }
+
+  /** 取当前调用携带的会话，并确认会话确实属于该 cuid */
+  private sessionOf(call: any, cuid: string): ClientSession | undefined {
+    const sessionId = meta(call, MSP_METADATA.session);
+    if (!cuid || !sessionId) return undefined;
+    const session = this.sessions.findBySessionId(sessionId);
+    if (!session || session.cuid !== cuid) return undefined;
+    return session;
+  }
+
   /* ================= Handshake ================= */
 
   beginHandshake = async (call: UnaryCall, callback: sendUnaryData<any>): Promise<void> => {
     const req = call.request ?? {};
     const cuid = String(req.ClientUid ?? '').trim();
     const mac = String(req.ClientMac ?? '').trim();
-    const encrypted = String(req.ChallengeTokenEncrypted ?? '');
+    const encrypted = String(req.ChallengeTokenEncrypted ?? '').trim();
 
     try {
+      const protocolError = this.protocolError(call);
+      if (protocolError) {
+        this.logger.warn(`拒绝握手（${cuid || '未知客户端'}）：${protocolError}`);
+        return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: protocolError });
+      }
       if (!cuid) {
         return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '缺少客户端标识' });
       }
@@ -54,16 +79,21 @@ export class GrpcHandlersService {
       if (!instance) {
         return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '找不到对应的客户端，请先注册实例' });
       }
-      if (instance.mac && mac && instance.mac.toUpperCase() !== mac.toUpperCase()) {
-        this.logger.warn(`客户端 ${cuid} MAC 校验失败：期望 ${instance.mac}，实际 ${mac}`);
-        return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '客户端 MAC 地址验证失败' });
+      // 严格 MAC 校验：空 MAC 不再能绕过；实例未登记 MAC 也会被拒绝
+      const macError = validateHandshakeMac(instance.mac, mac);
+      if (macError) {
+        this.logger.warn(`客户端 ${cuid} 握手被拒绝：${macError}（已登记 ${normalizeMac(instance.mac) || '空'}，请求 ${normalizeMac(mac) || '空'}）`);
+        return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: macError });
+      }
+      if (!encrypted) {
+        return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '缺少挑战令牌密文（ChallengeTokenEncrypted）' });
       }
       if (encrypted.length > 8192) {
         return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '提供的挑战令牌太长' });
       }
 
       const decrypted = await this.settings.decryptChallenge(encrypted);
-      this.sessions.putPendingHandshake(cuid, decrypted, mac);
+      this.sessions.putPendingHandshake(cuid, decrypted, normalizeMac(mac));
       const key = await this.settings.getServerKey();
 
       this.logger.log(`客户端 ${cuid} 第一次握手成功`);
@@ -84,6 +114,11 @@ export class GrpcHandlersService {
     const req = call.request ?? {};
     const cuid = meta(call, MSP_METADATA.cuid);
 
+    const protocolError = this.protocolError(call);
+    if (protocolError) {
+      this.logger.warn(`拒绝握手完成（${cuid || '未知客户端'}）：${protocolError}`);
+      return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: protocolError });
+    }
     if (!req.Accepted) {
       this.logger.warn(`客户端 ${cuid || '(未知)'} 拒绝了服务器密钥，握手终止`);
       return callback(null, { Retcode: Retcode.Success, Message: '' });
@@ -92,9 +127,17 @@ export class GrpcHandlersService {
       return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '缺少客户端标识' });
     }
 
+    // 只接受「同一次握手」留下的待确认上下文（一次性，120 秒过期），且必须已通过 MAC 校验
     const pending = this.sessions.takePendingHandshake(cuid);
     if (!pending) {
       return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '握手上下文不存在或已过期，请重新握手' });
+    }
+    const instance = await this.instances.findByCuid(cuid);
+    if (!instance) {
+      return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '找不到对应的客户端，请先注册实例' });
+    }
+    if (!pending.mac || normalizeMac(instance.mac) !== pending.mac) {
+      return callback(null, { Retcode: Retcode.HandshakeClientRejected, Message: '客户端 MAC 地址已发生变化，请重新注册后再握手' });
     }
 
     const sessionId = Buffer.from(randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''), 'hex')
@@ -111,9 +154,14 @@ export class GrpcHandlersService {
     const req = call.request ?? {};
     const cuid = String(req.ClientUid ?? '').trim();
     const clientId = String(req.ClientId ?? '').trim();
-    const mac = String(req.ClientMac ?? '').trim();
+    const mac = normalizeMac(req.ClientMac);
 
     try {
+      const protocolError = this.protocolError(call);
+      if (protocolError) {
+        this.logger.warn(`拒绝注册（${cuid || '未知客户端'}）：${protocolError}`);
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: protocolError, ServerPublicKey: '' });
+      }
       if (!cuid) {
         return callback(null, { Retcode: Retcode.InvalidRequest, Message: '缺少 ClientUid', ServerPublicKey: '' });
       }
@@ -138,15 +186,41 @@ export class GrpcHandlersService {
 
   unRegister = async (call: UnaryCall, callback: sendUnaryData<any>): Promise<void> => {
     const req = call.request ?? {};
-    const cuid = String(req.ClientUid ?? '').trim();
-    const instance = await this.instances.findByCuid(cuid);
-    if (!instance) {
-      return callback(null, { Retcode: Retcode.ClientNotFound, Message: 'Client not found.', ServerPublicKey: '' });
+    const cuid = String(req.ClientUid ?? '').trim() || meta(call, MSP_METADATA.cuid);
+
+    try {
+      const protocolError = this.protocolError(call);
+      if (protocolError) {
+        this.logger.warn(`拒绝注销（${cuid || '未知客户端'}）：${protocolError}`);
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: protocolError, ServerPublicKey: '' });
+      }
+      if (!cuid) {
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: '缺少 ClientUid', ServerPublicKey: '' });
+      }
+      const instance = await this.instances.findByCuid(cuid);
+      if (!instance) {
+        return callback(null, { Retcode: Retcode.ClientNotFound, Message: 'Client not found.', ServerPublicKey: '' });
+      }
+      // 注销属于高权限操作：必须携带有效会话，并再次核对 MAC，避免仅凭请求体里的 cuid 删除任意实例
+      const session = this.sessionOf(call, cuid);
+      if (!session) {
+        this.logger.warn(`客户端 ${cuid} 注销被拒：缺少有效会话`);
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: '缺少有效会话（session），无法注销', ServerPublicKey: '' });
+      }
+      const macError = validateHandshakeMac(instance.mac, req.ClientMac);
+      if (macError) {
+        this.logger.warn(`客户端 ${cuid} 注销被拒：${macError}`);
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: macError, ServerPublicKey: '' });
+      }
+      this.sessions.destroy(cuid, '客户端注销');
+      await this.instances.remove(instance.id);
+      this.logger.log(`客户端 ${cuid} 已注销`);
+      return callback(null, { Retcode: Retcode.Success, Message: '', ServerPublicKey: '' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`注销客户端失败：${message}`);
+      return callback(null, { Retcode: Retcode.ServerInternalError, Message: message, ServerPublicKey: '' });
     }
-    this.sessions.destroy(cuid, '客户端注销');
-    await this.instances.remove(instance.id);
-    this.logger.log(`客户端 ${cuid} 已注销`);
-    return callback(null, { Retcode: Retcode.Success, Message: '', ServerPublicKey: '' });
   };
 
   /* ================= ClientCommandDeliver ================= */
@@ -154,11 +228,14 @@ export class GrpcHandlersService {
   listenCommand = (call: ServerDuplexStream<any, any>): void => {
     const cuid = meta(call, MSP_METADATA.cuid);
     const sessionId = meta(call, MSP_METADATA.session);
-    const protocolName = meta(call, MSP_METADATA.protocolName);
     const protocolVersion = meta(call, MSP_METADATA.protocolVersion);
 
-    if (protocolName && protocolName !== this.config.protocolName) {
-      this.logger.warn(`客户端 ${cuid} 协议名不匹配：${protocolName}`);
+    const protocolError = this.protocolError(call);
+    if (protocolError) {
+      this.logger.warn(`拒绝命令流连接（${cuid || '未知客户端'}）：${protocolError}`);
+      call.write({ RetCode: Retcode.InvalidRequest, Type: CommandTypes.DefaultCommand, Payload: Buffer.alloc(0) });
+      call.end();
+      return;
     }
 
     const session = sessionId ? this.sessions.findBySessionId(sessionId) : undefined;
@@ -222,7 +299,18 @@ export class GrpcHandlersService {
     const cuid = meta(call, MSP_METADATA.cuid);
 
     try {
+      const protocolError = this.protocolError(call);
+      if (protocolError) {
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: protocolError });
+      }
+      if (!cuid || !this.sessionOf(call, cuid)) {
+        this.logger.warn(`拒绝配置上传：cuid=${cuid || '(空)'} 缺少有效会话`);
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: '缺少有效会话（session），无法上传配置' });
+      }
       const pending = requestGuid ? this.sessions.takeConfigRequest(requestGuid) : null;
+      if (pending && pending.cuid !== cuid) {
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: '配置请求与当前客户端不匹配' });
+      }
       const instance = await this.instances.findByCuid(pending?.cuid ?? cuid);
       if (!instance) {
         return callback(null, { Retcode: Retcode.ClientNotFound, Message: '找不到对应的客户端' });
@@ -255,6 +343,14 @@ export class GrpcHandlersService {
     const rawPayload = req.Payload as Buffer | Uint8Array | undefined;
 
     try {
+      const protocolError = this.protocolError(call);
+      if (protocolError) {
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: protocolError });
+      }
+      if (!cuid || !this.sessionOf(call, cuid)) {
+        this.logger.warn(`拒绝审计上报：cuid=${cuid || '(空)'} 缺少有效会话`);
+        return callback(null, { Retcode: Retcode.InvalidRequest, Message: '缺少有效会话（session），无法上报审计事件' });
+      }
       const instance = await this.instances.findByCuid(cuid);
       if (!instance) {
         return callback(null, { Retcode: Retcode.ClientNotFound, Message: '找不到对应的客户端' });

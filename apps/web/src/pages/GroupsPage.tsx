@@ -15,6 +15,8 @@ export function GroupsPage() {
   const { show } = useSnackbar();
   const queryClient = useQueryClient();
   const canWrite = can(['admin', 'teacher']);
+  // 删除分组在后端仅允许 admin（与新建/编辑的 admin/teacher 不同），按钮权限与后端对齐
+  const canDelete = can(['admin']);
   const groups = useQuery({ queryKey: ['groups'], queryFn: api.groups.list });
   const [editing, setEditing] = useState<Partial<GroupDto> | null>(null);
   const [commandTarget, setCommandTarget] = useState<CommandTarget | null>(null);
@@ -84,9 +86,11 @@ export function GroupsPage() {
                   <IconButton label="编辑" onClick={() => setEditing(group)}>
                     <Pencil className="size-4" />
                   </IconButton>
-                  <IconButton label="删除" onClick={() => remove(group)}>
-                    <Trash2 className="size-4" />
-                  </IconButton>
+                  {canDelete ? (
+                    <IconButton label="删除" onClick={() => remove(group)}>
+                      <Trash2 className="size-4" />
+                    </IconButton>
+                  ) : null}
                 </div>
               ) : null}
             </Card>

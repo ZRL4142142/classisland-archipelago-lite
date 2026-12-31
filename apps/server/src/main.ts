@@ -18,9 +18,10 @@ async function bootstrap(): Promise<void> {
   });
   const config = app.get(AppConfigService);
 
-  // 集控文件的 JSON 与 MCP 请求体可能超过默认的 100kb 限制
-  app.useBodyParser('json', { limit: '5mb' });
-  app.useBodyParser('urlencoded', { limit: '5mb', extended: true });
+  // 集控文件、MCP 与 Excel 导入（base64 约 1.34 倍膨胀）需要更大的请求体：
+  // JSON 上限 16 MB，可容纳 8 MB 的 .xlsx（base64 后约 10.7 MB）
+  app.useBodyParser('json', { limit: '16mb' });
+  app.useBodyParser('urlencoded', { limit: '16mb', extended: true });
 
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(

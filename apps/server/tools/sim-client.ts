@@ -201,7 +201,7 @@ async function main(): Promise<void> {
             CollectedAt: new Date().toISOString(),
           }),
         },
-        metadata(),
+        metadata({ [MSP_METADATA.session]: sessionId }),
       );
       log('ConfigUpload →', `Retcode=${upload.Retcode}(${retcodeName(upload.Retcode)})`);
       return;
@@ -232,7 +232,7 @@ async function main(): Promise<void> {
     auditClient,
     'LogEvent',
     { Event: AuditEvents.AppSettingsUpdated, Payload: encodeMessage('ClassIsland.Shared.Protobuf.AuditEvent.AppSettingsUpdated', { PropertyName: 'ThemeColor' }), TimestampUtc: Math.floor(Date.now() / 1000) },
-    metadata(),
+    metadata({ [MSP_METADATA.session]: sessionId }),
   );
   log('Audit(AppSettingsUpdated) →', `Retcode=${audit1.Retcode}`);
   const audit2 = await callUnary<any>(
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
       }),
       TimestampUtc: Math.floor(Date.now() / 1000),
     },
-    metadata(),
+    metadata({ [MSP_METADATA.session]: sessionId }),
   );
   log('Audit(ClassChangeCompleted) →', `Retcode=${audit2.Retcode}`);
 

@@ -12,6 +12,9 @@ const TOTP_ISSUER = 'Archipelago 集控';
 
 @Injectable()
 export class AuthService {
+  /** 登录失败计数（按用户名；单进程内存态，重启后清空） */
+  private readonly loginFailures = new Map<string, { count: number; lockedUntil: number }>();
+
   constructor(
     private readonly users: UsersService,
     private readonly jwt: JwtService,
@@ -20,10 +23,18 @@ export class AuthService {
   ) {}
 
   async login(username: string, password: string, options: { totpCode?: string; recoveryCode?: string } = {}): Promise<LoginResult> {
+    const throttleKey = username.trim().toLowerCase();
+    this.assertNotLocked(throttleKey);
     const user = await this.users.findByUsername(username.trim());
-    if (!user || !user.isActive) throw new UnauthorizedException('用户名或密码错误');
+    if (!user || !user.isActive) {
+      this.recordLoginFailure(throttleKey);
+      throw new UnauthorizedException('用户名或密码错误');
+    }
     const ok = await this.users.verifyPassword(user, password);
-    if (!ok) throw new UnauthorizedException('用户名或密码错误');
+    if (!ok) {
+      this.recordLoginFailure(throttleKey);
+      throw new UnauthorizedException('用户名或密码错误');
+    }
 
     if (user.totpEnabled) {
       const totpCode = options.totpCode?.trim();
@@ -38,11 +49,36 @@ export class AuthService {
       if (!passed && recoveryCode) {
         passed = await this.users.consumeRecoveryCode(user, recoveryCode);
       }
-      if (!passed) throw new UnauthorizedException('两步验证码不正确或已过期（恢复码只能使用一次）');
+      if (!passed) {
+        this.recordLoginFailure(throttleKey);
+        throw new UnauthorizedException('两步验证码不正确或已过期（恢复码只能使用一次）');
+      }
     }
 
+    this.loginFailures.delete(throttleKey);
     await this.users.touchLogin(user);
     return this.issueToken(user);
+  }
+
+  /** 登录限速（进程内计数）：同一用户名连续失败 5 次后锁定 5 分钟，成功登录后清零 */
+  private assertNotLocked(key: string): void {
+    const entry = this.loginFailures.get(key);
+    if (!entry) return;
+    if (entry.lockedUntil > Date.now()) {
+      const minutes = Math.ceil((entry.lockedUntil - Date.now()) / 60000);
+      throw new UnauthorizedException(`登录失败次数过多，请 ${minutes} 分钟后再试`);
+    }
+    if (entry.lockedUntil > 0) this.loginFailures.delete(key);
+  }
+
+  private recordLoginFailure(key: string): void {
+    const entry = this.loginFailures.get(key);
+    const count = (entry?.count ?? 0) + 1;
+    if (count >= 5) {
+      this.loginFailures.set(key, { count: 0, lockedUntil: Date.now() + 5 * 60 * 1000 });
+    } else {
+      this.loginFailures.set(key, { count, lockedUntil: 0 });
+    }
   }
 
   /** 通过成员邀请链接自助注册，成功后直接返回登录令牌 */
@@ -60,13 +96,26 @@ export class AuthService {
     }
     if (String(input.password ?? '').length < 6) throw new BadRequestException('密码至少 6 位');
 
-    const created = await this.users.create({
-      username,
-      displayName: input.displayName?.trim() || username,
-      password: input.password,
-      role: invitation.role,
-    });
-    await this.invitations.markUsed(invitation, { id: created.id, username: created.username });
+    // 原子占用邀请：并发注册时只有一个请求能占用成功，避免同一邀请被多次使用
+    const claimed = await this.invitations.claim(invitation, username);
+    if (!claimed) throw new BadRequestException('邀请链接已被使用');
+    let created;
+    try {
+      created = await this.users.create({
+        username,
+        displayName: input.displayName?.trim() || username,
+        password: input.password,
+        role: invitation.role,
+      });
+    } catch (error) {
+      await this.invitations.releaseClaim(invitation.id);
+      const message = error instanceof Error ? error.message : String(error);
+      if (/已存在|占用|duplicate|unique|ER_DUP_ENTRY|SQLITE_CONSTRAINT/i.test(message)) {
+        throw new BadRequestException('用户名已被占用，请换一个用户名');
+      }
+      throw error;
+    }
+    await this.invitations.setClaimedUser(invitation.id, created.id);
     const entity = await this.users.findById(created.id);
     if (!entity) throw new BadRequestException('注册失败，请重试');
     await this.users.touchLogin(entity);

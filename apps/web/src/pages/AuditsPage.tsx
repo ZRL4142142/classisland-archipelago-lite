@@ -123,7 +123,7 @@ export function AuditsPage() {
             <div className="flex flex-wrap gap-2">
               <Badge tone="tertiary">{detail.eventName}</Badge>
               <Badge>事件编号 {detail.event}</Badge>
-              <Badge>时间戳 {new Date(Number(detail.timestampUtc)).toLocaleString('zh-CN', { hour12: false })}</Badge>
+              <Badge>时间戳 {new Date(Number(detail.timestampUtc) < 1e12 ? Number(detail.timestampUtc) * 1000 : Number(detail.timestampUtc)).toLocaleString('zh-CN', { hour12: false })}</Badge>
             </div>
             {detail.payload ? <CodeBlock content={prettyJson(detail.payload)} maxHeight="24rem" /> : <p className="text-body-medium text-on-surface-variant">该事件没有附带载荷。</p>}
           </div>

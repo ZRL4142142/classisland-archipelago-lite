@@ -15,9 +15,9 @@ export class InstanceEntity {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  /** 客户端唯一标识（GUID），即协议中的 cuid */
+  /** 客户端唯一标识（GUID 36 位，或预登记的 pending:<uuid> 44 位），即协议中的 cuid */
   @Index({ unique: true })
-  @Column({ type: 'varchar', length: 36 })
+  @Column({ type: 'varchar', length: 64 })
   cuid!: string;
 
   /** 客户端自定义 ID（ClassIdentity），如班级/教室编号 */

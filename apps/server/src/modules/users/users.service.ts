@@ -58,6 +58,12 @@ export class UsersService {
   async update(id: number, input: UpdateUserInput): Promise<UserDto> {
     const user = await this.findById(id);
     if (!user) throw new NotFoundException('用户不存在');
+    const wasActiveAdmin = user.role === 'admin' && user.isActive;
+    const nextRole = input.role ?? user.role;
+    const nextActive = input.isActive ?? user.isActive;
+    if (wasActiveAdmin && (nextRole !== 'admin' || !nextActive)) {
+      await this.assertAnotherActiveAdmin();
+    }
     if (input.displayName !== undefined) user.displayName = input.displayName.trim() || user.username;
     if (input.role !== undefined) user.role = input.role;
     if (input.isActive !== undefined) user.isActive = input.isActive;
@@ -68,7 +74,16 @@ export class UsersService {
   async remove(id: number): Promise<void> {
     const user = await this.findById(id);
     if (!user) throw new NotFoundException('用户不存在');
+    if (user.role === 'admin' && user.isActive) {
+      await this.assertAnotherActiveAdmin();
+    }
     await this.repo.remove(user);
+  }
+
+  /** 至少保留一个启用状态的管理员，避免把控制台锁死 */
+  private async assertAnotherActiveAdmin(): Promise<void> {
+    const activeAdmins = await this.repo.count({ where: { role: 'admin', isActive: true } });
+    if (activeAdmins <= 1) throw new BadRequestException('至少需要保留一个启用状态的管理员账号');
   }
 
   async verifyPassword(user: UserEntity, password: string): Promise<boolean> {
@@ -131,9 +146,19 @@ export class UsersService {
     const hash = createHash('sha256').update(normalized, 'utf8').digest('hex');
     const index = hashes.indexOf(hash);
     if (index === -1) return false;
+    const original = user.totpRecoveryCodes;
     hashes.splice(index, 1);
-    user.totpRecoveryCodes = hashes.length > 0 ? JSON.stringify(hashes) : null;
-    await this.repo.save(user);
+    const next = hashes.length > 0 ? JSON.stringify(hashes) : null;
+    // 条件更新：只有数据库中的恢复码列表与读取时一致才写入，避免并发请求重复消费同一枚恢复码
+    const result = await this.repo
+      .createQueryBuilder()
+      .update(UserEntity)
+      .set({ totpRecoveryCodes: next })
+      .where('id = :id', { id: user.id })
+      .andWhere('totpRecoveryCodes = :old', { old: original })
+      .execute();
+    if ((result.affected ?? 0) !== 1) return false;
+    user.totpRecoveryCodes = next;
     return true;
   }
 

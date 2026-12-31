@@ -113,6 +113,31 @@ export class InvitationsService {
     await this.repo.save(entity);
   }
 
+  /**
+   * 原子占用邀请：条件 UPDATE（usedAt IS NULL），并发请求只有一个能占用成功。
+   * 注册流程使用它替代「先查后写」，避免同一邀请被并发注册多次使用。
+   */
+  async claim(entity: InvitationEntity, username: string): Promise<boolean> {
+    const result = await this.repo
+      .createQueryBuilder()
+      .update(InvitationEntity)
+      .set({ usedAt: new Date(), usedByUsername: username })
+      .where('id = :id', { id: entity.id })
+      .andWhere('usedAt IS NULL')
+      .execute();
+    return (result.affected ?? 0) === 1;
+  }
+
+  /** 占用后回填注册用户 ID */
+  async setClaimedUser(id: number, userId: number): Promise<void> {
+    await this.repo.update({ id }, { usedByUserId: userId });
+  }
+
+  /** 注册失败时释放占用（恢复为未使用，允许重新注册） */
+  async releaseClaim(id: number): Promise<void> {
+    await this.repo.update({ id }, { usedAt: null, usedByUserId: null, usedByUsername: null });
+  }
+
   private toDto(entity: InvitationEntity): InvitationDto {
     return {
       id: entity.id,

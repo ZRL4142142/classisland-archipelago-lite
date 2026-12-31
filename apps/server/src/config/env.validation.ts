@@ -1,12 +1,23 @@
 import { z } from 'zod';
 
-const portString = z.string().regex(/^\d{1,5}$/, '必须是 1-65535 的整数（GATEWAY_PORT 可为 0，表示关闭单端口网关）');
+const isPort = (min: number) => (value: string) => {
+  const port = Number(value);
+  return Number.isInteger(port) && port >= min && port <= 65535;
+};
+const portString = z
+  .string()
+  .regex(/^\d{1,5}$/, '必须是 1-65535 的整数（GATEWAY_PORT 可为 0，表示关闭单端口网关）')
+  .refine(isPort(1), '必须是 1-65535 的整数');
+const gatewayPortString = z
+  .string()
+  .regex(/^\d{1,5}$/, '必须是 0-65535 的整数（0 表示关闭网关）')
+  .refine(isPort(0), '必须是 0-65535 的整数（0 表示关闭网关）');
 
 const EnvSchema = z
   .object({
     HTTP_PORT: portString.optional(),
     GRPC_PORT: portString.optional(),
-    GATEWAY_PORT: z.string().regex(/^\d{1,5}$/, '必须是 0-65535 的整数（0 表示关闭网关）').optional(),
+    GATEWAY_PORT: gatewayPortString.optional(),
     DB_TYPE: z.enum(['sqlite', 'sqlite3', 'mysql', 'mariadb']).optional(),
     DB_PORT: portString.optional(),
     DB_SYNC: z.enum(['1', '0', 'true', 'false', 'yes', 'no', 'on', 'off']).optional(),

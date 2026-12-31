@@ -106,7 +106,7 @@ Archipelago 群岛集控支持用一张 Excel 工作簿（`.xlsx`）批量导入
 ## 7. 校验、错误与预览
 
 - **整个工作簿无法解析**（不满足规范的致命问题）→ HTTP 400，中文错误信息：
-  - 文件不是 `.xlsx` / base64 无效 / 超过 8 MB；
+  - 文件不是 `.xlsx` / base64 无效 / 超过 8 MB（服务端 JSON 请求体上限 16 MB，可容纳 base64 后的 8 MB 工作簿；超过时返回 413）；
   - 工作簿中没有任何一张可识别的工作表；
   - 某张表缺少必填列（会列出缺失列名，提示表头须在第 1 行）；
   - 缺少 `scopeId`（范围为分组 / 实例时）。
@@ -126,7 +126,7 @@ Archipelago 群岛集控支持用一张 Excel 工作簿（`.xlsx`）批量导入
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `workbook` | string | 是 | `.xlsx` 文件的 base64（可带 `data:...;base64,` 前缀；上限 8 MB） |
+| `workbook` | string | 是 | `.xlsx` 文件的 base64（可带 `data:...;base64,` 前缀；解码后上限 8 MB，对应 JSON 请求体上限 16 MB） |
 | `scopeType` | `global` / `group` / `instance` | 否 | 默认 `global` |
 | `scopeId` | string | 否 | 范围为 group 时为分组 ID，instance 时为实例 CUID |
 | `dryRun` | boolean | 否 | 默认 `false`；为 `true` 时只预览 |

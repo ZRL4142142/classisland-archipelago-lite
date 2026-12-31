@@ -9,7 +9,12 @@ describe('validateEnv', () => {
   it('端口类变量必须是整数', () => {
     expect(() => validateEnv({ HTTP_PORT: 'abc' })).toThrow(/HTTP_PORT/);
     expect(() => validateEnv({ GRPC_PORT: '9999999' })).toThrow(/GRPC_PORT/);
+    expect(() => validateEnv({ HTTP_PORT: '0' })).toThrow(/HTTP_PORT/);
+    expect(() => validateEnv({ HTTP_PORT: '65536' })).toThrow(/HTTP_PORT/);
     expect(validateEnv({ HTTP_PORT: '50050' }).HTTP_PORT).toBe('50050');
+    expect(validateEnv({ HTTP_PORT: '65535' }).HTTP_PORT).toBe('65535');
+    expect(validateEnv({ GATEWAY_PORT: '0' }).GATEWAY_PORT).toBe('0');
+    expect(() => validateEnv({ GATEWAY_PORT: '65536' })).toThrow(/GATEWAY_PORT/);
   });
 
   it('DB_SYNC 只接受布尔写法', () => {

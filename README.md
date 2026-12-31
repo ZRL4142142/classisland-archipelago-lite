@@ -109,10 +109,11 @@ npm start
 
 ## 可信基建与 AI 原生（与主仓一致）
 
-- **CI**：`.github/workflows/ci.yml` —— `npm ci` → 构建 shared → `typecheck` → `build` → `npm test`
-- **单元测试**：`npm test`（Vitest，26 项）覆盖二次确认令牌、环境变量校验、TOTP（RFC 6238 向量）、日志快照解析与 API Key 工具
+- **CI**：`.github/workflows/ci.yml` —— `npm ci` → 构建 shared → `typecheck` → `build` → `npm test` → Excel 导入冒烟（`npx tsx tools/excel-smoke.ts`）
+- **单元测试**：`npm test`（Vitest，31 项）覆盖二次确认令牌、环境变量校验、TOTP（RFC 6238 向量）、日志快照解析、API Key 工具、gRPC 鉴权工具（MAC / 协议 metadata）与操作审计脱敏
 - **写操作二次确认**：MCP 的 5 个写工具必须带 `confirmToken`（HMAC 绑定工具 + 身份 + 参数 + 3 分钟）再调用才执行
-- **全量操作审计**：每次写操作（待确认 / 被拒 / 成功 / 失败）写入 `operation_logs`，可用 `list_operation_logs` 或 `GET /api/v1/operation-logs` 查询
+- **全量操作审计**：每次写操作（待确认 / 被拒 / 成功 / 失败）写入 `operation_logs` —— REST 的实例、分组、档案（含 Excel 导入）、分发、集控文件、命令、上传、用户、设置、API Key、邀请等写操作由全局拦截器统一记录（口令与令牌字段自动脱敏），MCP 写工具按工具记录；可用 `list_operation_logs` 或 `GET /api/v1/operation-logs` 查询
+- **gRPC 鉴权加固**：所有调用强制校验 `protocol_name` / `protocol_version`；握手严格校验已登记 MAC（空 MAC 不再放行）；`UnRegister` / `UploadConfig` / `LogEvent` / `ListenCommand` 必须携带与 `cuid` 匹配的有效会话，`UnRegister` 还复核 MAC
 - **考前巡检**：MCP 工具 `pre_exam_inspection` 一次给出离线/失联终端、近 24h 命令失败、崩溃审计与处置建议
 - **内置 MCP 服务器**（19 工具，Streamable HTTP + stdio 桥接）：`POST http://<host>:21196/api/v1/mcp`，详见 [docs/MCP.md](docs/MCP.md)
 - **客户端模拟器**：`cd apps/server && npx tsx tools/sim-client.ts --client-id sim-101 --duration 60`（默认连 `127.0.0.1:21196`）

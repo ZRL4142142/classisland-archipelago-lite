@@ -434,7 +434,7 @@ export function ProfilesPage() {
     try {
       const profile = await api.profiles.export(kind);
       downloadJson(`${kind}-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(profile, null, 2));
-      show('已导出当前范围的全部对象', 'success');
+      show('已导出档案对象（服务端按当前筛选范围导出全部对象）', 'success');
     } catch (error) {
       show(error instanceof Error ? error.message : '导出失败', 'error');
     }

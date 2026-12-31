@@ -97,7 +97,8 @@ export class ManagementFilesService {
   async updateTemplate(patch: Partial<ManifestTemplate> & { sources?: Partial<Record<DataSourceKind, Partial<ManifestSourceConfig>>> }): Promise<ManifestTemplate> {
     const current = await this.getTemplate();
     const next: ManifestTemplate = {
-      serverKind: patch.serverKind === 0 ? 0 : 1,
+      // 未传 serverKind 时保留当前值，避免只改 sources 时把「无服务器（0）」重置为 1
+      serverKind: patch.serverKind !== undefined ? (patch.serverKind === 0 ? 0 : 1) : current.serverKind,
       sources: { ...current.sources },
     };
     for (const kind of DATA_SOURCE_KINDS) {
@@ -108,6 +109,25 @@ export class ManagementFilesService {
       next.sources[kind] = { enabled: source.enabled ?? next.sources[kind].enabled, path };
     }
     await this.settings.setRaw(TEMPLATE_KEY, JSON.stringify(next));
+
+    // 模板变化会改变客户端清单与文件地址：对受影响的数据源递增全部实例的版本并推送 DataUpdated
+    const changedKinds = new Set<DataSourceKind>();
+    if (next.serverKind !== current.serverKind) {
+      for (const kind of DATA_SOURCE_KINDS) changedKinds.add(kind);
+    }
+    for (const kind of DATA_SOURCE_KINDS) {
+      const before = current.sources[kind];
+      const after = next.sources[kind];
+      if (before.enabled !== after.enabled || before.path !== after.path) changedKinds.add(kind);
+    }
+    if (changedKinds.size > 0) {
+      const instances = await this.instances.find();
+      const ids = instances.map((item) => item.id);
+      if (ids.length > 0) {
+        await this.versions.bump(ids, [...changedKinds]);
+        this.logger.log(`清单模板已更新：${[...changedKinds].join('、')} 数据源对 ${ids.length} 个实例递增版本并推送 DataUpdated`);
+      }
+    }
     return next;
   }
 

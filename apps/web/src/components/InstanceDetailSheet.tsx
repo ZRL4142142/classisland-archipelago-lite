@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Send, Trash2, Pencil, RefreshCw, ScrollText } from 'lucide-react';
 import type { GroupDto } from '@archipelago/shared';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDateTime, formatRelative, prettyJson } from '../lib/format';
 import {
   Badge,
@@ -36,6 +37,9 @@ export function InstanceDetailSheet({
   canWrite: boolean;
 }) {
   const { show } = useSnackbar();
+  const { can } = useAuth();
+  // 删除实例在后端仅允许 admin，这里与后端对齐（编辑/命令仍为 admin/teacher）
+  const canAdmin = can(['admin']);
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('overview');
   const [editing, setEditing] = useState(false);
@@ -139,7 +143,7 @@ export function InstanceDetailSheet({
                 编辑
               </Button>
             ) : null}
-            {canWrite ? (
+            {canAdmin ? (
               <Button variant="text" className="text-error" icon={<Trash2 className="size-4" />} onClick={() => setConfirmDelete(true)}>
                 删除
               </Button>

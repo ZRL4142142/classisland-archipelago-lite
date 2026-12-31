@@ -1,9 +1,23 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
-import type { InstanceDetailDto, InstanceDto, Paginated } from '@archipelago/shared';
-import { InstanceEntity, InstanceGroupEntity } from '../../database/entities';
+import { DATA_SOURCE_KINDS, type InstanceDetailDto, type InstanceDto, type Paginated } from '@archipelago/shared';
+import {
+  AuditLogEntity,
+  ClassPlanClassEntity,
+  ClassPlanEntity,
+  CommandResultEntity,
+  ConfigUploadEntity,
+  DistributionSetEntity,
+  InstanceEntity,
+  InstanceFileOverrideEntity,
+  InstanceGroupEntity,
+  InstanceVersionEntity,
+  SubjectEntity,
+  TimeLayoutEntity,
+  TimeLayoutItemEntity,
+} from '../../database/entities';
 import { SessionRegistry } from '../session/session-registry.service';
 import { VersionsService } from '../versions/versions.service';
 import { ResolutionService } from '../resolution/resolution.service';
@@ -37,6 +51,7 @@ export class InstancesService {
     private readonly resolution: ResolutionService,
     private readonly events: EventsService,
     private readonly settings: SettingsService,
+    private readonly dataSource: DataSource,
   ) {}
 
   findByCuid(cuid: string): Promise<InstanceEntity | null> {
@@ -204,11 +219,17 @@ export class InstancesService {
     if (patch.name !== undefined) instance.name = patch.name.trim() || instance.name;
     if (patch.note !== undefined) instance.note = patch.note;
     if (patch.clientId !== undefined) instance.clientId = patch.clientId.trim();
+    const previousGroupId = instance.groupId ?? null;
     if (patch.groupId !== undefined) {
       if (patch.groupId !== null) await this.assertGroup(patch.groupId);
-      instance.groupId = patch.groupId;
+      instance.groupId = patch.groupId ?? null;
     }
     const saved = await this.repo.save(instance);
+    const groupChanged = (saved.groupId ?? null) !== previousGroupId;
+    if (groupChanged) {
+      // 分组变化会改变档案并集与分发集合的解析结果：7 类数据源全部递增版本并向在线客户端推送 DataUpdated
+      await this.versions.bump([saved.id], [...DATA_SOURCE_KINDS]);
+    }
     const dto = await this.toDto(saved);
     this.events.publish({ type: 'instance.updated', instance: dto });
     return dto;
@@ -217,12 +238,20 @@ export class InstancesService {
   async remove(id: number): Promise<void> {
     const instance = await this.findByIdOrFail(id);
     this.sessions.destroy(instance.cuid, '实例被删除');
-    await this.repo.remove(instance);
+    // 清理该实例的全部关联记录，避免删除后残留孤儿数据（审计 / 上传 / 版本 / 覆盖文件 / 命令投递结果）
+    await this.dataSource.transaction(async (manager) => {
+      await manager.delete(CommandResultEntity, { instanceId: id });
+      await manager.delete(AuditLogEntity, { instanceId: id });
+      await manager.delete(ConfigUploadEntity, { instanceId: id });
+      await manager.delete(InstanceFileOverrideEntity, { instanceId: id });
+      await manager.delete(InstanceVersionEntity, { instanceId: id });
+      await manager.delete(InstanceEntity, { id });
+    });
   }
 
   async removeByCuid(cuid: string): Promise<void> {
     const instance = await this.findByCuid(cuid);
-    if (instance) await this.repo.remove(instance);
+    if (instance) await this.remove(instance.id);
   }
 
   private async assertGroup(groupId: number): Promise<void> {
@@ -312,8 +341,32 @@ export class InstancesService {
   async removeGroup(id: number): Promise<void> {
     const group = await this.groups.findOne({ where: { id } });
     if (!group) throw new NotFoundException('分组不存在');
-    await this.repo.update({ groupId: id }, { groupId: null });
-    await this.groups.remove(group);
+    const grouped = await this.repo.find({ where: { groupId: id } });
+    const instanceIds = grouped.map((item) => item.id);
+    const scopeId = String(id);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(InstanceEntity, { groupId: id }, { groupId: null });
+      // 清理该分组范围的档案对象与分发集合（子表显式删除，保证 MySQL / SQLite 行为一致）
+      const layouts = await manager.find(TimeLayoutEntity, { where: { scopeType: 'group', scopeId } });
+      if (layouts.length > 0) {
+        const layoutIds = layouts.map((item) => item.id);
+        await manager.delete(TimeLayoutItemEntity, { layoutId: In(layoutIds) });
+        await manager.delete(TimeLayoutEntity, { id: In(layoutIds) });
+      }
+      const plans = await manager.find(ClassPlanEntity, { where: { scopeType: 'group', scopeId } });
+      if (plans.length > 0) {
+        const planIds = plans.map((item) => item.id);
+        await manager.delete(ClassPlanClassEntity, { classPlanId: In(planIds) });
+        await manager.delete(ClassPlanEntity, { id: In(planIds) });
+      }
+      await manager.delete(SubjectEntity, { scopeType: 'group', scopeId });
+      await manager.delete(DistributionSetEntity, { scopeType: 'group', scopeId });
+      await manager.delete(InstanceGroupEntity, { id });
+    });
+    if (instanceIds.length > 0) {
+      // 组内实例回到未分组：生效配置变化，7 类数据源全部递增版本并推送 DataUpdated
+      await this.versions.bump(instanceIds, [...DATA_SOURCE_KINDS]);
+    }
   }
 
   async instancesInGroup(groupId: number): Promise<InstanceEntity[]> {
