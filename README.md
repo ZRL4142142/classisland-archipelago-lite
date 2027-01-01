@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.jpg" width="96" height="96" alt="Archipelago 图标" /></p>
+
 # Archipelago Lite · 群岛集控轻量版
 
 > 全套 ClassIsland 集控，塞进 **一个进程、一个端口、一个 SQLite 文件**。
